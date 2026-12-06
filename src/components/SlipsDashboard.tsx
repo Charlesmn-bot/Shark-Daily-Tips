@@ -258,18 +258,24 @@ export function SlipsDashboard({
             {' · '}
             <button
               type="button"
-              onClick={() => onOpenPanel('teams')}
-              className="font-medium text-cyan-800 underline decoration-cyan-600/40 underline-offset-2 hover:text-cyan-950"
+              onClick={() => onOpenPanel('it')}
+              className={`font-medium underline underline-offset-2 ${
+                aiConfig.useExclusiveCustomPrompt && aiConfig.customPrompt.trim().length > 0
+                  ? 'text-emerald-700 decoration-emerald-600/40 hover:text-emerald-900'
+                  : 'text-cyan-800 decoration-cyan-600/40 hover:text-cyan-950'
+              }`}
             >
-              Favorites &amp; Blacklist
+              {aiConfig.useExclusiveCustomPrompt && aiConfig.customPrompt.trim().length > 0
+                ? 'Prompt: Custom Exclusive'
+                : 'Edit AI Prompt'}
             </button>
             {' · '}
             <button
               type="button"
-              onClick={() => onOpenPanel('it')}
+              onClick={() => onOpenPanel('teams')}
               className="font-medium text-cyan-800 underline decoration-cyan-600/40 underline-offset-2 hover:text-cyan-950"
             >
-              IT &amp; AI Settings
+              Favorites &amp; Blacklist
             </button>
           </p>
         </div>
@@ -425,7 +431,7 @@ export function SlipsDashboard({
               className="inline-flex items-center gap-2 rounded-lg border border-cyan-300 bg-cyan-50 px-4 py-2.5 text-xs font-semibold text-cyan-900 transition-colors hover:bg-cyan-100"
             >
               <Settings2 className="h-4 w-4" aria-hidden="true" />
-              <span>Open IT &amp; AI Panel</span>
+              <span>AI Prompt &amp; IT Panel</span>
             </button>
           </div>
         </div>

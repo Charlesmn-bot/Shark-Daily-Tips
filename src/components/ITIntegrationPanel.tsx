@@ -1,12 +1,16 @@
+import { useState } from 'react';
 import {
   Activity,
+  Check,
   CheckCircle2,
   ExternalLink,
+  FileText,
   Globe,
   Loader2,
   RefreshCw,
   Server,
   ShieldCheck,
+  Trash2,
   XCircle,
   Zap,
 } from 'lucide-react';
@@ -76,11 +80,17 @@ export function ITIntegrationPanel({
   lastScanLatencyMs,
   lastProviderUsed,
 }: ITIntegrationPanelProps) {
+  const [promptSavedNotice, setPromptSavedNotice] = useState(false);
+
   const readyCount = [
     providerAvailability.gemini,
     providerAvailability.perplexity,
     providerAvailability.claude,
   ].filter(Boolean).length;
+
+  const trimmedPrompt = aiConfig.customPrompt.trim();
+  const isCustomExclusiveActive =
+    aiConfig.useExclusiveCustomPrompt && trimmedPrompt.length > 0;
 
   function setSearchMode(searchMode: SearchMode) {
     onChangeAiConfig({ ...aiConfig, searchMode });
@@ -88,6 +98,40 @@ export function ITIntegrationPanel({
 
   function setGeminiModel(geminiModel: GeminiModelChoice) {
     onChangeAiConfig({ ...aiConfig, geminiModel });
+  }
+
+  function handleCustomPromptChange(value: string) {
+    const hadTextBefore = aiConfig.customPrompt.trim().length > 0;
+    const hasTextNow = value.trim().length > 0;
+    onChangeAiConfig({
+      ...aiConfig,
+      customPrompt: value,
+      useExclusiveCustomPrompt:
+        !hadTextBefore && hasTextNow ? true : aiConfig.useExclusiveCustomPrompt,
+    });
+    setPromptSavedNotice(false);
+  }
+
+  function handleSavePrompt() {
+    onChangeAiConfig({
+      ...aiConfig,
+      customPrompt: aiConfig.customPrompt,
+      useExclusiveCustomPrompt:
+        aiConfig.customPrompt.trim().length > 0
+          ? aiConfig.useExclusiveCustomPrompt
+          : false,
+    });
+    setPromptSavedNotice(true);
+    window.setTimeout(() => setPromptSavedNotice(false), 3000);
+  }
+
+  function handleClearPrompt() {
+    onChangeAiConfig({
+      ...aiConfig,
+      customPrompt: '',
+      useExclusiveCustomPrompt: false,
+    });
+    setPromptSavedNotice(false);
   }
 
   return (
@@ -103,7 +147,7 @@ export function ITIntegrationPanel({
             IT &amp; AI Integration Console
           </h1>
           <p className="mt-0.5 text-xs text-slate-600">
-            Verify live server-side AI connections, configure Google Internet Search depth, and tune response speed.
+            Paste your exact AI instructions prompt, verify server-side AI connections, and configure Google Internet Search depth and speed.
           </p>
         </div>
 
@@ -139,6 +183,117 @@ export function ITIntegrationPanel({
               </>
             )}
           </button>
+        </div>
+      </div>
+
+      {/* Custom AI Instructions Prompt Slot (Exact & Exclusive Instructions) */}
+      <div className="rounded-xl border border-cyan-200 bg-white p-5 shadow-xs">
+        <div className="flex flex-col gap-3 border-b border-cyan-100 pb-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="flex items-center gap-2 font-display text-base font-bold text-slate-900">
+              <FileText className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+              <span>AI Instructions Prompt (Exact &amp; Exclusive)</span>
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-600">
+              Paste your exact prompt below. When enabled, the AI follows these instructions exclusively when searching and generating all slips.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isCustomExclusiveActive}
+              disabled={trimmedPrompt.length === 0}
+              onClick={() =>
+                onChangeAiConfig({
+                  ...aiConfig,
+                  useExclusiveCustomPrompt: !aiConfig.useExclusiveCustomPrompt,
+                })
+              }
+              className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0 ${
+                isCustomExclusiveActive
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-950'
+                  : 'border-cyan-200 bg-[#F4FBFB] text-slate-700 hover:border-cyan-400'
+              }`}
+            >
+              <span
+                className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                  isCustomExclusiveActive ? 'bg-emerald-600' : 'bg-slate-300'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${
+                    isCustomExclusiveActive ? 'translate-x-3.5' : 'translate-x-0.5'
+                  }`}
+                />
+              </span>
+              <span>Run Exclusively</span>
+            </button>
+
+            <span className="font-mono text-xs text-slate-500 tabular-nums">
+              {trimmedPrompt.length.toLocaleString()} chars
+            </span>
+          </div>
+        </div>
+
+        <div className="mt-4">
+          <label htmlFor="custom-ai-prompt" className="sr-only">
+            Paste AI instructions prompt
+          </label>
+          <textarea
+            id="custom-ai-prompt"
+            rows={8}
+            value={aiConfig.customPrompt}
+            onChange={(e) => handleCustomPromptChange(e.target.value)}
+            placeholder="Paste your exact AI instructions prompt here (e.g. match selection criteria, target odds, stake rules, markets, leagues, exclusions, and analysis steps). When 'Run Exclusively' is on, these instructions replace the built-in strategy rules completely."
+            className="w-full rounded-lg border border-cyan-300 bg-[#F4FBFB] px-3.5 py-3 font-mono text-xs leading-relaxed text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-cyan-600 focus:bg-white focus:outline-none"
+          />
+
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs font-medium text-slate-600">
+              Active Mode:{' '}
+              <strong
+                className={
+                  isCustomExclusiveActive ? 'text-emerald-700' : 'text-cyan-800'
+                }
+              >
+                {isCustomExclusiveActive
+                  ? 'Exact & Exclusive Custom Prompt'
+                  : 'Built-in Default Prompt'}
+              </strong>
+              {' · '}
+              <span>Saved locally on your machine</span>
+            </p>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {promptSavedNotice && (
+                <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
+                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Prompt Saved</span>
+                </span>
+              )}
+
+              <button
+                type="button"
+                onClick={handleClearPrompt}
+                disabled={aiConfig.customPrompt.length === 0}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-800 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0"
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Clear Prompt</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleSavePrompt}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-600 whitespace-nowrap shrink-0"
+              >
+                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Save Prompt</span>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 

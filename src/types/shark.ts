@@ -56,6 +56,8 @@ export interface AiProviderAvailability {
 export interface AiConfigSettings {
   searchMode: SearchMode;
   geminiModel: GeminiModelChoice;
+  customPrompt: string;
+  useExclusiveCustomPrompt: boolean;
 }
 
 export interface AiConnectionTestResult {
@@ -76,6 +78,7 @@ export interface DailySharkCard {
   generatedAtEAT: string;
   providerUsed?: string;
   searchModeUsed?: SearchMode;
+  promptModeUsed?: 'custom-exclusive' | 'default';
   latencyMs?: number;
   dailyDepositKES: number;
   customTeamsInput: string;

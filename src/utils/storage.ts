@@ -45,7 +45,12 @@ export function loadAiConfig(): AiConfigSettings {
   try {
     const raw = localStorage.getItem(AI_CONFIG_STORAGE_KEY);
     if (!raw) {
-      return { searchMode: 'fast', geminiModel: 'gemini-3.1-flash-lite' };
+      return {
+        searchMode: 'fast',
+        geminiModel: 'gemini-3.1-flash-lite',
+        customPrompt: '',
+        useExclusiveCustomPrompt: true,
+      };
     }
     const parsed = JSON.parse(raw) as Partial<AiConfigSettings>;
     return {
@@ -54,9 +59,19 @@ export function loadAiConfig(): AiConfigSettings {
         parsed.geminiModel === 'gemini-4-hydrogen'
           ? 'gemini-4-hydrogen'
           : 'gemini-3.1-flash-lite',
+      customPrompt: typeof parsed.customPrompt === 'string' ? parsed.customPrompt : '',
+      useExclusiveCustomPrompt:
+        typeof parsed.useExclusiveCustomPrompt === 'boolean'
+          ? parsed.useExclusiveCustomPrompt
+          : true,
     };
   } catch {
-    return { searchMode: 'fast', geminiModel: 'gemini-3.1-flash-lite' };
+    return {
+      searchMode: 'fast',
+      geminiModel: 'gemini-3.1-flash-lite',
+      customPrompt: '',
+      useExclusiveCustomPrompt: true,
+    };
   }
 }
 

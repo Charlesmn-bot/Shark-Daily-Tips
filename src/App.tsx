@@ -172,6 +172,11 @@ export default function App() {
       setCustomMatchesToday((prev) =>
         prev.trim().length > 0 ? prev : bundle.customMatchesToday ?? ''
       );
+      if (bundle.aiConfig && bundle.aiConfig.customPrompt) {
+        setAiConfig((prev) =>
+          prev.customPrompt.trim().length > 0 ? prev : bundle.aiConfig!
+        );
+      }
     });
     return () => {
       active = false;
@@ -188,7 +193,7 @@ export default function App() {
     saveSelectedProvider(selectedProvider);
     saveAiConfig(aiConfig);
 
-    if (idbHydratedRef.current || Object.keys(ledger).length > 0) {
+    if (idbHydratedRef.current || Object.keys(ledger).length > 0 || aiConfig.customPrompt.trim().length > 0) {
       void persistBundleToIndexedDB({
         version: 1,
         exportedAt: new Date().toISOString(),
@@ -197,6 +202,7 @@ export default function App() {
         redFlagBlacklist,
         customMatchesToday,
         schedulerSettings,
+        aiConfig,
       });
     }
   }, [
@@ -320,6 +326,8 @@ export default function App() {
             provider: selectedProvider,
             searchMode: aiConfig.searchMode,
             geminiModel: aiConfig.geminiModel,
+            customPrompt: aiConfig.customPrompt,
+            useExclusiveCustomPrompt: aiConfig.useExclusiveCustomPrompt,
             customMatches: cleanedInput,
             favoriteTeams: safeFavorites,
             blacklistedTeams: redFlagBlacklist.map((b) => ({
@@ -399,8 +407,10 @@ export default function App() {
       }
     },
     [
+      aiConfig.customPrompt,
       aiConfig.geminiModel,
       aiConfig.searchMode,
+      aiConfig.useExclusiveCustomPrompt,
       customMatchesToday,
       favoriteTeams,
       redFlagBlacklist,
@@ -639,6 +649,7 @@ export default function App() {
       redFlagBlacklist,
       customMatchesToday,
       schedulerSettings,
+      aiConfig,
     };
     downloadLocalBackupJson(bundle);
     setBackupMessage('Local backup file downloaded to your machine.');
@@ -660,6 +671,9 @@ export default function App() {
         setCustomMatchesToday(parsed.customMatchesToday ?? '');
         if (parsed.schedulerSettings) {
           setSchedulerSettings(parsed.schedulerSettings);
+        }
+        if (parsed.aiConfig) {
+          setAiConfig(parsed.aiConfig);
         }
         setBackupMessage('Local backup restored successfully.');
         window.setTimeout(() => setBackupMessage(null), 4000);

@@ -1,4 +1,5 @@
 import {
+  AiConfigSettings,
   DailySharkCard,
   RedFlagEntry,
   SchedulerSettings,
@@ -17,6 +18,7 @@ export interface LocalBackupBundle {
   redFlagBlacklist: RedFlagEntry[];
   customMatchesToday: string;
   schedulerSettings: SchedulerSettings;
+  aiConfig?: AiConfigSettings;
 }
 
 function openDb(): Promise<IDBDatabase | null> {
