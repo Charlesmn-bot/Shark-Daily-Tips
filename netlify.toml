@@ -27,6 +27,11 @@
   status = 200
 
 [[redirects]]
+  from = "/api/teams/catalog"
+  to = "/.netlify/functions/teams-catalog"
+  status = 200
+
+[[redirects]]
   from = "/*"
   to = "/index.html"
   status = 200

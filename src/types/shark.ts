@@ -78,7 +78,7 @@ export interface DailySharkCard {
   generatedAtEAT: string;
   providerUsed?: string;
   searchModeUsed?: SearchMode;
-  promptModeUsed?: 'custom-exclusive' | 'default';
+  promptModeUsed?: 'custom-exclusive' | 'custom-blended' | 'default';
   latencyMs?: number;
   dailyDepositKES: number;
   customTeamsInput: string;
@@ -96,8 +96,51 @@ export interface RedFlagEntry {
 
 export interface SchedulerSettings {
   autoRunEnabled: boolean;
+  autoDeepSearch?: boolean;
+  autoStartOnLaunch?: boolean;
   lastAutoRunDateEAT: string | null;
   lastAutoAttemptDateEAT?: string | null;
+}
+
+export type ConfederationCode =
+  | 'UEFA'
+  | 'CAF'
+  | 'CONMEBOL'
+  | 'CONCACAF'
+  | 'AFC'
+  | 'OFC'
+  | 'FIFA';
+
+export type ContinentName =
+  | 'Europe'
+  | 'Africa'
+  | 'South America'
+  | 'North America'
+  | 'Asia'
+  | 'Oceania';
+
+export type TeamType = 'Club' | 'National Team';
+
+export interface CatalogTeam {
+  id: string;
+  name: string;
+  nicknames: string[];
+  crestUrl: string | null;
+  country: string;
+  confederation: ConfederationCode;
+  continent: ContinentName;
+  league: string;
+  leagues: string[];
+  teamType: TeamType;
+  city: string;
+}
+
+export interface TeamCatalogPayload {
+  teams: CatalogTeam[];
+  totalCount: number;
+  syncedAt: string;
+  source: string;
+  cached?: boolean;
 }
 
 export interface TierBlueprint {

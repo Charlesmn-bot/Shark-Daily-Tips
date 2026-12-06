@@ -20,12 +20,12 @@ export function BriefingBanner({ activeCard }: BriefingBannerProps) {
 
   return (
     <section aria-label="Shark Execution Briefing and Blacklist" className="mt-6">
-      <div className="rounded-xl border border-cyan-200 bg-white shadow-xs">
+      <div className="rounded-xl border border-blue-200 bg-white text-slate-900 shadow-md">
         <button
           type="button"
           onClick={() => setBriefingOpen((prev) => !prev)}
           aria-expanded={briefingOpen}
-          className="flex w-full items-center justify-between gap-4 px-5 py-3.5 text-left transition-colors hover:bg-cyan-50/50"
+          className="flex w-full items-center justify-between gap-4 px-5 py-3.5 text-left transition-colors hover:bg-blue-50/50"
         >
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-display text-sm font-bold text-slate-900">
@@ -58,10 +58,10 @@ export function BriefingBanner({ activeCard }: BriefingBannerProps) {
         </button>
 
         {briefingOpen && (
-          <div className="border-t border-cyan-100 px-5 py-4">
+          <div className="border-t border-blue-100 px-5 py-4">
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
               <div>
-                <h3 className="text-xs font-bold text-emerald-700">
+                <h3 className="text-xs font-bold text-green-700">
                   Slip of the Day
                 </h3>
                 <p className="mt-1.5 text-sm leading-relaxed text-slate-700">
@@ -107,7 +107,7 @@ export function BriefingBanner({ activeCard }: BriefingBannerProps) {
             </div>
 
             {activeCard.sources && activeCard.sources.length > 0 && (
-              <div className="mt-4 border-t border-cyan-100 pt-3">
+              <div className="mt-4 border-t border-blue-100 pt-3">
                 <p className="text-xs font-semibold text-slate-600">
                   Forensic Google Search &amp; Web Grounding Sources
                 </p>
@@ -128,7 +128,7 @@ export function BriefingBanner({ activeCard }: BriefingBannerProps) {
                         href={src.uri}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-xs font-medium text-cyan-800 underline decoration-cyan-500/40 underline-offset-2 hover:text-cyan-950"
+                        className="inline-flex items-center gap-1 text-xs font-medium text-blue-800 underline decoration-blue-500/40 underline-offset-2 hover:text-blue-950"
                       >
                         <span className="max-w-[220px] truncate">{src.title}</span>
                         <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />

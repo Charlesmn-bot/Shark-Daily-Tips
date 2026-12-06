@@ -23,9 +23,9 @@ export function PWAInstallButton() {
       <button
         type="button"
         onClick={() => void handleClick()}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-300/50 bg-[#0B6D7F] px-3 py-2 text-xs font-semibold text-white transition-colors hover:border-white hover:bg-[#0D7D91] whitespace-nowrap shrink-0"
+        className="inline-flex items-center gap-1.5 rounded-lg border border-blue-400/50 bg-[#172B66] px-3 py-2 text-xs font-semibold text-white transition-colors hover:border-green-400 hover:bg-[#1E3A8A] whitespace-nowrap shrink-0"
       >
-        <MonitorDown className="h-3.5 w-3.5 text-emerald-200" aria-hidden="true" />
+        <MonitorDown className="h-3.5 w-3.5 text-green-300" aria-hidden="true" />
         <span>{isInstallable ? 'Install App' : 'Download App'}</span>
       </button>
 
@@ -34,9 +34,9 @@ export function PWAInstallButton() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="pwa-install-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
         >
-          <div className="w-full max-w-md rounded-xl border border-cyan-200 bg-white p-6 text-slate-900 shadow-lg">
+          <div className="w-full max-w-md rounded-xl border border-blue-200 bg-white p-6 text-slate-900 shadow-xl">
             <div className="flex items-start justify-between gap-4">
               <h3
                 id="pwa-install-title"
@@ -77,7 +77,7 @@ export function PWAInstallButton() {
             <button
               type="button"
               onClick={() => setShowGuide(false)}
-              className="mt-5 w-full rounded-lg bg-emerald-700 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-600"
+              className="mt-5 w-full rounded-lg bg-green-700 py-2 text-xs font-semibold text-white transition-colors hover:bg-green-600"
             >
               Got It
             </button>

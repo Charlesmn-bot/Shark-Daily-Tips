@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  AiConfigSettings,
   AiProvider,
   AiProviderAvailability,
   formatDisplayDateEAT,
@@ -26,6 +27,12 @@ interface AutoSchedulerPanelProps {
   providerAvailability: AiProviderAvailability;
   autoRunEnabled: boolean;
   onToggleAutoRun: () => void;
+  autoDeepSearch: boolean;
+  onToggleAutoDeepSearch: () => void;
+  autoStartOnLaunch: boolean;
+  onToggleAutoStartOnLaunch: () => void;
+  aiConfig: AiConfigSettings;
+  onOpenITPanel: () => void;
   notificationPermission: BrowserNotificationPermission;
   onEnableNotifications: () => void;
   onTestChime: () => void;
@@ -48,6 +55,12 @@ export function AutoSchedulerPanel({
   providerAvailability,
   autoRunEnabled,
   onToggleAutoRun,
+  autoDeepSearch,
+  onToggleAutoDeepSearch,
+  autoStartOnLaunch,
+  onToggleAutoStartOnLaunch,
+  aiConfig,
+  onOpenITPanel,
   notificationPermission,
   onEnableNotifications,
   onTestChime,
@@ -88,7 +101,7 @@ export function AutoSchedulerPanel({
       {!isOnline && (
         <div
           role="status"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950 shadow-md"
         >
           <div className="flex items-center gap-2.5">
             <WifiOff className="h-4 w-4 text-amber-700 shrink-0" aria-hidden="true" />
@@ -105,24 +118,24 @@ export function AutoSchedulerPanel({
       {autoReadyBanner && (
         <div
           role="status"
-          className="flex items-center justify-between gap-4 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-950"
+          className="flex items-center justify-between gap-4 rounded-xl border border-green-300 bg-green-50 px-4 py-3 text-sm text-green-950 shadow-md"
         >
           <div className="flex items-center gap-2.5">
-            <BellRing className="h-4 w-4 text-emerald-700 shrink-0" aria-hidden="true" />
+            <BellRing className="h-4 w-4 text-green-700 shrink-0" aria-hidden="true" />
             <span className="font-semibold">{autoReadyBanner}</span>
           </div>
           <button
             type="button"
             onClick={onDismissAutoReadyBanner}
             aria-label="Dismiss notification banner"
-            className="rounded p-1 text-emerald-700 hover:bg-emerald-100 hover:text-emerald-950"
+            className="rounded p-1 text-green-700 hover:bg-green-100 hover:text-green-950"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
       )}
 
-      <div className="rounded-xl border border-cyan-200 bg-white p-5 shadow-xs">
+      <div className="rounded-xl border border-blue-200 bg-white p-5 text-slate-900 shadow-md">
         <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
           {/* Left: Live EAT Clock & 08:00 AM EAT Countdown */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-8">
@@ -150,12 +163,12 @@ export function AutoSchedulerPanel({
               </p>
             </div>
 
-            <div className="sm:border-l sm:border-cyan-100 sm:pl-8">
+            <div className="sm:border-l sm:border-blue-100 sm:pl-8">
               <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-500">
-                <Clock className="h-3.5 w-3.5 text-cyan-700" aria-hidden="true" />
+                <Clock className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
                 <span>Countdown to Next 08:00 AM EAT</span>
               </p>
-              <p className="mt-1 font-mono text-2xl font-bold tracking-tight text-cyan-800 tabular-nums">
+              <p className="mt-1 font-mono text-2xl font-bold tracking-tight text-blue-900 tabular-nums">
                 {clock.countdownFormatted}
               </p>
               <p className="mt-1 text-xs text-slate-600">
@@ -176,13 +189,13 @@ export function AutoSchedulerPanel({
               onClick={onToggleAutoRun}
               className={`inline-flex items-center gap-2.5 rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 autoRunEnabled
-                  ? 'border-emerald-300 bg-emerald-50 text-emerald-950'
-                  : 'border-cyan-200 bg-[#F4FBFB] text-slate-700 hover:border-cyan-400'
+                  ? 'border-green-300 bg-green-50 text-green-950'
+                  : 'border-blue-200 bg-slate-50 text-slate-700 hover:border-blue-400'
               }`}
             >
               <span
                 className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
-                  autoRunEnabled ? 'bg-emerald-600' : 'bg-slate-300'
+                  autoRunEnabled ? 'bg-green-600' : 'bg-slate-300'
                 }`}
               >
                 <span
@@ -191,7 +204,59 @@ export function AutoSchedulerPanel({
                   }`}
                 />
               </span>
-              <span>Auto-Run Daily at 08:00 AM EAT</span>
+              <span>Auto-Run 08:00 EAT</span>
+            </button>
+
+            {/* Auto-Start on App Launch Toggle */}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoStartOnLaunch}
+              onClick={onToggleAutoStartOnLaunch}
+              className={`inline-flex items-center gap-2.5 rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                autoStartOnLaunch
+                  ? 'border-green-300 bg-green-50 text-green-950'
+                  : 'border-blue-200 bg-slate-50 text-slate-700 hover:border-blue-400'
+              }`}
+            >
+              <span
+                className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                  autoStartOnLaunch ? 'bg-green-600' : 'bg-slate-300'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${
+                    autoStartOnLaunch ? 'translate-x-3.5' : 'translate-x-0.5'
+                  }`}
+                />
+              </span>
+              <span>Auto-Start on Open</span>
+            </button>
+
+            {/* Force Deep Search on Auto-Start Toggle */}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoDeepSearch}
+              onClick={onToggleAutoDeepSearch}
+              className={`inline-flex items-center gap-2.5 rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                autoDeepSearch
+                  ? 'border-blue-300 bg-blue-50 text-blue-950'
+                  : 'border-blue-200 bg-slate-50 text-slate-700 hover:border-blue-400'
+              }`}
+            >
+              <span
+                className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                  autoDeepSearch ? 'bg-blue-700' : 'bg-slate-300'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${
+                    autoDeepSearch ? 'translate-x-3.5' : 'translate-x-0.5'
+                  }`}
+                />
+              </span>
+              <span>Deep Search on Auto-Start</span>
             </button>
 
             {/* Enable Notifications Button */}
@@ -201,10 +266,10 @@ export function AutoSchedulerPanel({
               disabled={notificationPermission === 'unsupported'}
               className={`inline-flex items-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 notificationPermission === 'granted'
-                  ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                  ? 'border-green-300 bg-green-50 text-green-900'
                   : notificationPermission === 'denied'
                     ? 'border-red-300 bg-red-50 text-red-900'
-                    : 'border-cyan-200 bg-white text-slate-800 hover:border-cyan-400'
+                    : 'border-blue-200 bg-white text-slate-800 hover:border-blue-400'
               }`}
             >
               <Bell className="h-3.5 w-3.5" aria-hidden="true" />
@@ -215,7 +280,7 @@ export function AutoSchedulerPanel({
               type="button"
               onClick={onTestChime}
               title="Test alert chime and notification"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 transition-colors hover:border-cyan-400 hover:bg-cyan-50 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 transition-colors hover:border-blue-400 hover:bg-blue-50 whitespace-nowrap shrink-0"
             >
               <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Test Chime</span>
@@ -225,7 +290,7 @@ export function AutoSchedulerPanel({
               value={selectedProvider}
               onChange={(e) => onChangeProvider(e.target.value as AiProvider)}
               aria-label="Select AI Engine for scheduled scans"
-              className="rounded-lg border border-cyan-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900 focus:border-cyan-600 focus:outline-none"
+              className="rounded-lg border border-blue-200 bg-white px-3 py-2 text-xs font-semibold text-slate-900 focus:border-blue-600 focus:outline-none"
             >
               <option value="auto">Auto AI</option>
               <option value="gemini">
@@ -246,7 +311,7 @@ export function AutoSchedulerPanel({
                 type="date"
                 value={selectedDate}
                 onChange={(e) => onChangeDate(e.target.value)}
-                className="rounded-lg border border-cyan-300 bg-white px-3 py-2 font-mono text-xs font-medium text-slate-900 focus:border-cyan-600 focus:outline-none tabular-nums"
+                className="rounded-lg border border-blue-200 bg-white px-3 py-2 font-mono text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none tabular-nums"
               />
             </label>
 
@@ -254,7 +319,7 @@ export function AutoSchedulerPanel({
               type="button"
               onClick={onGenerate}
               disabled={isGenerating}
-              className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 disabled:cursor-not-allowed disabled:bg-emerald-900/40 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 rounded-lg bg-green-700 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-green-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-green-500 disabled:cursor-not-allowed disabled:bg-green-900/40 whitespace-nowrap shrink-0"
             >
               {isGenerating ? (
                 <>
@@ -271,6 +336,35 @@ export function AutoSchedulerPanel({
               )}
             </button>
           </div>
+        </div>
+
+        {/* Auto-Start Deep Search + AI Prompt Binding Summary */}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-blue-100 pt-3 text-xs">
+          <div className="text-slate-700">
+            <span className="font-semibold text-slate-900">Auto-Start Search Mode: </span>
+            <span className="font-semibold text-blue-800">
+              {autoDeepSearch ? 'Deep Google Search' : aiConfig.searchMode === 'deep' ? 'Deep Google Search' : 'Fast Search'}
+            </span>
+            {' · '}
+            <span className="font-semibold text-slate-900">AI Instruction Prompt: </span>
+            {aiConfig.customPrompt.trim().length > 0 ? (
+              <span className="font-semibold text-green-700">
+                {aiConfig.useExclusiveCustomPrompt
+                  ? `Custom Exclusive (${aiConfig.customPrompt.trim().length} chars)`
+                  : `Custom Blended (${aiConfig.customPrompt.trim().length} chars)`}
+              </span>
+            ) : (
+              <span className="text-slate-600">Built-in Default (No custom prompt pasted yet)</span>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={onOpenITPanel}
+            className="font-semibold text-blue-800 underline decoration-blue-400 underline-offset-2 hover:text-blue-950"
+          >
+            Edit AI Instruction Prompt
+          </button>
         </div>
 
         {errorMessage && (

@@ -13,6 +13,7 @@ export interface GenerateSharkCardInput {
   customTeams?: string;
   customMatches?: string;
   favoriteTeams?: string[];
+  favoriteTeamMarkets?: Record<string, string>;
   blacklistedTeams?: Array<{ teamName: string; note?: string }>;
   targetDate?: string;
 }
@@ -342,7 +343,7 @@ async function runDeepGoogleSearchGemini(
   blacklistNames: string[],
   systemInstruction: string,
   promptContents: string,
-  customPromptExcerpt?: string
+  customPrompt?: string
 ): Promise<ProviderResult> {
   const searchModel: GeminiModelChoice = 'gemini-3.1-flash-lite';
   const focusClause =
@@ -353,24 +354,28 @@ async function runDeepGoogleSearchGemini(
     blacklistNames.length > 0
       ? `Exclude or flag as risky if scheduled: ${blacklistNames.join(', ')}.`
       : '';
-  const customDirectiveClause = customPromptExcerpt
-    ? `\nMatch search targets to these user instructions:\n${customPromptExcerpt}`
+  const hasCustom = Boolean(customPrompt && customPrompt.trim().length > 0);
+  const customDirectiveClause = hasCustom
+    ? `\nFollow and target matches/leagues/markets specified in the system AI instruction prompt:\n${customPrompt}`
     : '';
+
+  const probeConfig: Record<string, unknown> = {
+    tools: [{ googleSearch: {} }],
+  };
+  if (hasCustom) {
+    probeConfig.systemInstruction = customPrompt;
+  }
 
   const probeFixtures = ai.models.generateContent({
     model: searchModel,
-    contents: `Search Google for real football / soccer matches scheduled on ${activeDate} (UTC+3 East Africa Time, current time ${timeEAT}) and upcoming fixtures needed for multi-day slips. ${focusClause} ${avoidClause}${customDirectiveClause}\nReturn concise bullet points listing Team A vs Team B, exact kickoff time in EAT (UTC+3), current form, and live odds consensus.`,
-    config: {
-      tools: [{ googleSearch: {} }],
-    },
+    contents: `Search Google for real football / soccer matches scheduled on ${activeDate} (UTC+3 East Africa Time, current time ${timeEAT}) and upcoming fixtures needed for slips. ${focusClause} ${avoidClause}${customDirectiveClause}\nReturn concise bullet points listing Team A vs Team B, exact kickoff time in EAT (UTC+3), current form, and live odds consensus.`,
+    config: probeConfig,
   });
 
   const probeIntelligence = ai.models.generateContent({
     model: searchModel,
-    contents: `Search Google for today's (${activeDate}) football injury updates, suspensions, lineup rotation risk, weather warnings, and live market/odds data for ${mergedTargets.join(', ') || 'major scheduled fixtures'}.${customDirectiveClause}\nReturn concise verified bullets.`,
-    config: {
-      tools: [{ googleSearch: {} }],
-    },
+    contents: `Search Google for today's (${activeDate}) football injury updates, suspensions, lineup rotation risk, weather warnings, and live market/odds data for ${mergedTargets.join(', ') || 'fixtures matching the AI instruction prompt'}.${customDirectiveClause}\nReturn concise verified bullets.`,
+    config: probeConfig,
   });
 
   const [fixturesSettled, intelSettled] = await Promise.allSettled([
@@ -432,7 +437,7 @@ async function runWithGemini(
     timeEAT: string;
     mergedTargets: string[];
     blacklistNames: string[];
-    customPromptExcerpt?: string;
+    customPrompt?: string;
   }
 ): Promise<ProviderResult> {
   const ai = createGeminiClient();
@@ -451,7 +456,7 @@ async function runWithGemini(
       options.blacklistNames,
       systemInstruction,
       promptContents,
-      options.customPromptExcerpt
+      options.customPrompt
     );
   }
 
@@ -792,6 +797,7 @@ export async function generateSharkCardPayload(input: GenerateSharkCardInput) {
     customTeams,
     customMatches,
     favoriteTeams,
+    favoriteTeamMarkets,
     blacklistedTeams,
     targetDate,
   } = input;
@@ -849,9 +855,27 @@ export async function generateSharkCardPayload(input: GenerateSharkCardInput) {
     }
   }
 
+  const normalizedFavoriteMarkets: Record<string, string> = {};
+  if (favoriteTeamMarkets && typeof favoriteTeamMarkets === 'object') {
+    for (const [teamKey, marketVal] of Object.entries(favoriteTeamMarkets)) {
+      if (typeof teamKey === 'string' && typeof marketVal === 'string') {
+        const cleanKey = teamKey.trim().toLowerCase();
+        const cleanVal = marketVal.replace(/[\r\n]+/g, ' ').trim().slice(0, 120);
+        if (cleanKey && cleanVal) {
+          normalizedFavoriteMarkets[cleanKey] = cleanVal;
+        }
+      }
+    }
+  }
+
+  const formattedFavorites = safeFavorites.map((team) => {
+    const preferredMarket = normalizedFavoriteMarkets[team.toLowerCase()];
+    return preferredMarket ? `${team} [Best Market: ${preferredMarket}]` : team;
+  });
+
   const favoritesSection =
-    safeFavorites.length > 0
-      ? `Saved Favorite Teams (check if playing on ${activeDate} and prioritize): ${safeFavorites.join(', ')}`
+    formattedFavorites.length > 0
+      ? `Saved Favorite Teams (check if playing on ${activeDate} and prioritize; use any specified Best Market): ${formattedFavorites.join(', ')}`
       : 'Saved Favorite Teams: None.';
 
   const customSection =
@@ -866,9 +890,14 @@ export async function generateSharkCardPayload(input: GenerateSharkCardInput) {
           .join('\n')}`
       : '';
 
+  const hasMarketPrefs = Object.keys(normalizedFavoriteMarkets).length > 0;
   const priorityInstruction =
     mergedTargets.length > 0
-      ? `${favoritesSection}\n${customSection}\nMerge valid playing favorites with custom matches and prioritize them.`
+      ? `${favoritesSection}\n${customSection}\nMerge valid playing favorites with custom matches and prioritize them.${
+          hasMarketPrefs
+            ? ' When a favorite team has a specified [Best Market: ...], prioritize selecting that exact market (plus a safer defensive alternative) if verified playable.'
+            : ''
+        }`
       : `${favoritesSection}\n${customSection}`;
 
   // Background odds & market calibration quietly matches Helabet lines while keeping output clean
@@ -893,15 +922,20 @@ MANDATORY RULES:
    - "confidenceRating": e.g. "95% · Lock", "90% · High", "86% · Solid".
    - "rationale": Strictly 2 crisp quantitative sentences.`;
 
+  const hasCustomPrompt = trimmedCustomPrompt.length > 0;
   const systemInstruction = isCustomExclusive
     ? trimmedCustomPrompt
-    : defaultSystemInstruction;
+    : hasCustomPrompt
+      ? `${defaultSystemInstruction}\n\nADDITIONAL USER AI INSTRUCTIONS:\n${trimmedCustomPrompt}`
+      : defaultSystemInstruction;
 
   const promptContents = isCustomExclusive
     ? `Follow the system instructions strictly and exclusively.\nTarget Date (EAT): ${activeDate} | Current EAT: ${timeEAT}${
         mergedTargets.length > 0 ? `\n${priorityInstruction}` : ''
       }${blacklistSection ? `\n${blacklistSection}` : ''}\n\nFormat the output strictly according to the JSON schema (slipNumber 1..5 for the main dashboard slips, optional 6 for weekly bonus, stakeKES, totalSlipOdds, and legs).`
-    : `Target Date (EAT): ${activeDate} | Current EAT: ${timeEAT}\n${priorityInstruction}\n${blacklistSection || 'Red-Flag Blacklist: None.'}\nReturn the 6-slip Shark Card JSON.`;
+    : `Target Date (EAT): ${activeDate} | Current EAT: ${timeEAT}\n${priorityInstruction}\n${blacklistSection || 'Red-Flag Blacklist: None.'}${
+        hasCustomPrompt ? `\nApply the Additional User AI Instructions carefully.` : ''
+      }\nReturn the 6-slip Shark Card JSON.`;
 
   const availability = getProviderAvailability();
   let providerSequence: Array<Exclude<AiProvider, 'auto'>> = [];
@@ -934,9 +968,7 @@ MANDATORY RULES:
           timeEAT,
           mergedTargets,
           blacklistNames: blacklistEntries.map((b) => b.teamName),
-          customPromptExcerpt: isCustomExclusive
-            ? trimmedCustomPrompt.slice(0, 1200)
-            : undefined,
+          customPrompt: hasCustomPrompt ? trimmedCustomPrompt : undefined,
         });
       } else if (target === 'perplexity') {
         providerResult = await runWithPerplexity(
@@ -1027,7 +1059,11 @@ MANDATORY RULES:
     generatedAtEAT: `${dateEAT} ${timeEAT}`,
     providerUsed: providerResult.providerLabel,
     searchModeUsed: searchMode,
-    promptModeUsed: isCustomExclusive ? 'custom-exclusive' : 'default',
+    promptModeUsed: isCustomExclusive
+      ? 'custom-exclusive'
+      : hasCustomPrompt
+        ? 'custom-blended'
+        : 'default',
     latencyMs: Date.now() - startedAt,
     dailyDepositKES: 10000,
     customTeamsInput: mergedTargets.join(', '),

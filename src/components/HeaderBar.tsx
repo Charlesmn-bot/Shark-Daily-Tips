@@ -38,7 +38,7 @@ export function HeaderBar({
   }, []);
 
   return (
-    <header className="sticky top-0 z-30 border-b border-[#0E7489] bg-[#095D6D] text-white shadow-xs">
+    <header className="sticky top-0 z-30 border-b border-[#2545A3] bg-[#0B163B]/95 text-white backdrop-blur-sm">
       <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-6 px-4 py-3 sm:px-6 lg:px-8">
         {/* Zone 1: Single-element wordmark */}
         <button
@@ -63,8 +63,8 @@ export function HeaderBar({
                 onClick={() => onSelectPanel(item.id)}
                 className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
                   isActive
-                    ? 'border-emerald-300 text-white'
-                    : 'border-transparent text-cyan-100/85 hover:text-white'
+                    ? 'border-green-400 text-white'
+                    : 'border-transparent text-blue-100/80 hover:text-white'
                 }`}
               >
                 {item.label}
@@ -76,11 +76,11 @@ export function HeaderBar({
         {/* Zone 3: Live EAT Clock + Connectivity + Install + Export */}
         <div className="flex items-center gap-3 shrink-0">
           <div
-            className="hidden xl:flex items-center gap-2 text-xs text-cyan-100 whitespace-nowrap shrink-0"
+            className="hidden xl:flex items-center gap-2 text-xs text-blue-100 whitespace-nowrap shrink-0"
             title="East Africa Time (UTC+3)"
           >
             <span>{formatDisplayDateEAT(now)}</span>
-            <span aria-hidden="true" className="text-cyan-300/60">
+            <span aria-hidden="true" className="text-blue-400/60">
               ·
             </span>
             <time
@@ -89,12 +89,12 @@ export function HeaderBar({
             >
               {formatTimeEAT(now)}
             </time>
-            <span aria-hidden="true" className="text-cyan-300/60">
+            <span aria-hidden="true" className="text-blue-400/60">
               ·
             </span>
             <span
               className={`inline-flex items-center gap-1 font-medium ${
-                isOnline ? 'text-emerald-200' : 'text-amber-200'
+                isOnline ? 'text-green-300' : 'text-amber-300'
               }`}
             >
               {isOnline ? (
@@ -112,7 +112,7 @@ export function HeaderBar({
             type="button"
             onClick={onExportCsv}
             disabled={!hasExportableCard}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 transition-colors hover:bg-emerald-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300 disabled:cursor-not-allowed disabled:bg-[#0D4D5A] disabled:text-cyan-100/40 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-green-500 px-3.5 py-2 text-xs font-bold text-slate-950 transition-colors hover:bg-green-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-green-300 disabled:cursor-not-allowed disabled:bg-[#172B66] disabled:text-blue-200/40 whitespace-nowrap shrink-0"
           >
             <Download className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Export .CSV</span>
@@ -123,7 +123,7 @@ export function HeaderBar({
       {/* Tablet & Mobile Panel Navigation Strip */}
       <nav
         aria-label="Mobile workspace panels"
-        className="flex items-center gap-4 overflow-x-auto border-t border-[#0E7489] px-4 py-2 text-xs font-medium lg:hidden"
+        className="flex items-center gap-4 overflow-x-auto border-t border-[#2545A3] px-4 py-2 text-xs font-medium lg:hidden"
       >
         {NAV_ITEMS.map((item) => {
           const isActive = activePanel === item.id;
@@ -134,8 +134,8 @@ export function HeaderBar({
               onClick={() => onSelectPanel(item.id)}
               className={`whitespace-nowrap shrink-0 border-b-2 pb-1 transition-colors ${
                 isActive
-                  ? 'border-emerald-300 text-white'
-                  : 'border-transparent text-cyan-100/85 hover:text-white'
+                  ? 'border-green-400 text-white'
+                  : 'border-transparent text-blue-100/80 hover:text-white'
               }`}
             >
               {item.label}

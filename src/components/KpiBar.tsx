@@ -22,7 +22,7 @@ export function KpiBar({
 
   const netLabel = isProfit ? 'Net Profit' : isLoss ? 'Net Loss' : 'Break Even';
   const netColorClass = isProfit
-    ? 'text-emerald-700'
+    ? 'text-green-700'
     : isLoss
       ? 'text-red-700'
       : 'text-slate-900';
@@ -41,51 +41,51 @@ export function KpiBar({
     <section id="overview" aria-label="Daily Bankroll KPIs" className="pt-6">
       <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
+          <h1 className="font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
             Daily Bankroll Terminal
           </h1>
-          <p className="mt-0.5 text-xs text-slate-600">
+          <p className="mt-0.5 text-xs text-blue-100/90">
             Calibrated for Charles · EAT (UTC+3) · Local Machine Persistence · Selected Slate{' '}
-            <span className="font-mono font-semibold text-slate-900 tabular-nums">
+            <span className="font-mono font-semibold text-white tabular-nums">
               {summary.dateEAT}
             </span>
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 text-xs text-slate-700">
+        <div className="flex flex-wrap items-center gap-3 text-xs text-blue-100">
           <span>
             Won:{' '}
-            <strong className="font-mono text-emerald-700 tabular-nums">
+            <strong className="font-mono text-green-300 tabular-nums">
               {summary.winCount}
             </strong>
           </span>
-          <span aria-hidden="true" className="text-slate-300">
+          <span aria-hidden="true" className="text-blue-300/50">
             /
           </span>
           <span>
             Lost:{' '}
-            <strong className="font-mono text-red-700 tabular-nums">
+            <strong className="font-mono text-red-300 tabular-nums">
               {summary.lossCount}
             </strong>
           </span>
-          <span aria-hidden="true" className="text-slate-300">
+          <span aria-hidden="true" className="text-blue-300/50">
             /
           </span>
           <span>
             Pending:{' '}
-            <strong className="font-mono text-amber-700 tabular-nums">
+            <strong className="font-mono text-amber-300 tabular-nums">
               {summary.pendingCount}
             </strong>
           </span>
 
-          <span aria-hidden="true" className="text-slate-300">
+          <span aria-hidden="true" className="text-blue-300/50">
             ·
           </span>
 
           <button
             type="button"
             onClick={onExportBackup}
-            className="inline-flex items-center gap-1 text-xs font-semibold text-cyan-800 underline decoration-cyan-500/40 underline-offset-2 hover:text-cyan-950"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-green-300 underline decoration-green-400/40 underline-offset-2 hover:text-white"
           >
             <HardDriveDownload className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Save Local Backup</span>
@@ -94,7 +94,7 @@ export function KpiBar({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1 text-xs font-semibold text-cyan-800 underline decoration-cyan-500/40 underline-offset-2 hover:text-cyan-950"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-blue-200 underline decoration-blue-300/40 underline-offset-2 hover:text-white"
           >
             <Upload className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Restore Backup</span>
@@ -111,10 +111,10 @@ export function KpiBar({
       </div>
 
       {backupMessage && (
-        <p className="mb-3 text-xs font-semibold text-emerald-800">{backupMessage}</p>
+        <p className="mb-3 text-xs font-semibold text-green-300">{backupMessage}</p>
       )}
 
-      <div className="grid grid-cols-1 divide-y divide-cyan-100 rounded-xl border border-cyan-200 bg-white shadow-xs sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-5 lg:divide-x">
+      <div className="grid grid-cols-1 divide-y divide-blue-100 rounded-xl border border-blue-200 bg-white text-slate-900 shadow-md sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-5 lg:divide-x">
         {/* KPI 1: Daily Deposit */}
         <div className="p-4 sm:p-5">
           <p className="text-xs font-medium text-slate-500">Daily Deposit</p>
@@ -127,7 +127,7 @@ export function KpiBar({
         </div>
 
         {/* KPI 2: Active Staked Amount */}
-        <div className="border-cyan-100 p-4 sm:border-t lg:border-t-0 sm:p-5">
+        <div className="border-blue-100 p-4 sm:border-t lg:border-t-0 sm:p-5">
           <p className="text-xs font-medium text-slate-500">Active Staked Amount</p>
           <p className="mt-1.5 font-mono text-xl font-bold tracking-tight text-slate-900 tabular-nums">
             {formatKES(summary.activeStakedKES)}
@@ -141,9 +141,9 @@ export function KpiBar({
         </div>
 
         {/* KPI 3: Projected Return */}
-        <div className="border-cyan-100 p-4 sm:border-t lg:border-t-0 sm:p-5">
+        <div className="border-blue-100 p-4 sm:border-t lg:border-t-0 sm:p-5">
           <p className="text-xs font-medium text-slate-500">Projected Return</p>
-          <p className="mt-1.5 font-mono text-xl font-bold tracking-tight text-slate-900 tabular-nums">
+          <p className="mt-1.5 font-mono text-xl font-bold tracking-tight text-blue-900 tabular-nums">
             {formatKES(summary.projectedReturnKES)}
           </p>
           <p className="mt-1 text-xs text-slate-500">
@@ -155,7 +155,7 @@ export function KpiBar({
         </div>
 
         {/* KPI 4: Today's Net Profit/Loss */}
-        <div className="border-cyan-100 p-4 sm:border-t lg:border-t-0 sm:p-5">
+        <div className="border-blue-100 p-4 sm:border-t lg:border-t-0 sm:p-5">
           <p className="text-xs font-medium text-slate-500">
             Today&apos;s Net Profit / Loss
           </p>
@@ -172,8 +172,8 @@ export function KpiBar({
 
         {/* KPI 5: Amount to Withdraw Tonight */}
         <div
-          className={`border-cyan-100 p-4 sm:col-span-2 sm:border-t lg:col-span-1 lg:border-t-0 sm:p-5 ${
-            hasWithdrawal ? 'bg-emerald-50' : ''
+          className={`border-blue-100 p-4 sm:col-span-2 sm:border-t lg:col-span-1 lg:border-t-0 sm:p-5 ${
+            hasWithdrawal ? 'bg-green-50' : ''
           }`}
         >
           <p className="text-xs font-medium text-slate-500">
@@ -181,7 +181,7 @@ export function KpiBar({
           </p>
           <p
             className={`mt-1.5 font-mono text-xl font-bold tracking-tight tabular-nums ${
-              hasWithdrawal ? 'text-emerald-700' : 'text-slate-700'
+              hasWithdrawal ? 'text-green-700' : 'text-slate-700'
             }`}
           >
             {formatKES(summary.withdrawTonightKES)}

@@ -19,8 +19,8 @@ export default defineConfig(() => {
           short_name: 'SharkDesk',
           description:
             'Offline-first EAT (UTC+3) football syndication portfolio and 10,000 KES daily bankroll dashboard.',
-          theme_color: '#095D6D',
-          background_color: '#E8F8F9',
+          theme_color: '#0B163B',
+          background_color: '#0D1B4A',
           display: 'standalone',
           start_url: '/',
           scope: '/',
@@ -71,6 +71,20 @@ export default defineConfig(() => {
                 expiration: {
                   maxEntries: 10,
                   maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /^https:\/\/(a\.espncdn\.com\/i\/teamlogos|r2\.thesportsdb\.com\/images)\/.*/i,
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'team-crests-cache',
+                expiration: {
+                  maxEntries: 800,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
                 },
                 cacheableResponse: {
                   statuses: [0, 200],

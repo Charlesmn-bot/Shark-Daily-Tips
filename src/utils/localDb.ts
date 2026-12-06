@@ -3,18 +3,21 @@ import {
   DailySharkCard,
   RedFlagEntry,
   SchedulerSettings,
+  TeamCatalogPayload,
 } from '../types/shark';
 import { LedgerMap } from './storage';
 
 const DB_NAME = 'shark_syndicator_local_db';
 const DB_VERSION = 1;
 const STORE_NAME = 'app_state';
+const TEAM_CATALOG_KEY = 'team_catalog_v1';
 
 export interface LocalBackupBundle {
   version: 1;
   exportedAt: string;
   ledger: LedgerMap;
   favoriteTeams: string[];
+  favoriteMarkets?: Record<string, string>;
   redFlagBlacklist: RedFlagEntry[];
   customMatchesToday: string;
   schedulerSettings: SchedulerSettings;
@@ -70,6 +73,49 @@ export async function readBundleFromIndexedDB(): Promise<LocalBackupBundle | nul
       const req = tx.objectStore(STORE_NAME).get('primary_state');
       req.onsuccess = () =>
         resolve((req.result as LocalBackupBundle | undefined) ?? null);
+      req.onerror = () => resolve(null);
+    });
+  } catch {
+    return null;
+  } finally {
+    db.close();
+  }
+}
+
+export async function persistTeamCatalogToIndexedDB(
+  payload: TeamCatalogPayload
+): Promise<void> {
+  const db = await openDb();
+  if (!db) return;
+  try {
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).put(payload, TEAM_CATALOG_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {
+    // Ignore storage errors
+  } finally {
+    db.close();
+  }
+}
+
+export async function readTeamCatalogFromIndexedDB(): Promise<TeamCatalogPayload | null> {
+  const db = await openDb();
+  if (!db) return null;
+  try {
+    return await new Promise<TeamCatalogPayload | null>((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const req = tx.objectStore(STORE_NAME).get(TEAM_CATALOG_KEY);
+      req.onsuccess = () => {
+        const res = req.result as TeamCatalogPayload | undefined;
+        if (res && Array.isArray(res.teams) && res.teams.length > 0) {
+          resolve(res);
+        } else {
+          resolve(null);
+        }
+      };
       req.onerror = () => resolve(null);
     });
   } catch {

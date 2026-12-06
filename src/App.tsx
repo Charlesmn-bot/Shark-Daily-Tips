@@ -20,6 +20,7 @@ import {
   SchedulerSettings,
   SlipNumber,
   SlipStatus,
+  TeamCatalogPayload,
   calculateDaySummary,
   formatTimeEAT,
   getEatClockParts,
@@ -35,9 +36,12 @@ import {
   loadPendingScanQueue,
   mergeLedgerMaps,
   persistBundleToIndexedDB,
+  persistTeamCatalogToIndexedDB,
   readBundleFromIndexedDB,
+  readTeamCatalogFromIndexedDB,
   savePendingScanQueue,
 } from './utils/localDb';
+import { STARTER_TEAMS_FALLBACK } from './utils/teamCatalogFallback';
 import {
   BrowserNotificationPermission,
   getNotificationPermission,
@@ -46,10 +50,12 @@ import {
   triggerSlipsReadyNotification,
 } from './utils/notifications';
 import {
+  FavoriteMarketsMap,
   LedgerMap,
   createBlankCard,
   loadAiConfig,
   loadCustomMatchesToday,
+  loadFavoriteMarkets,
   loadFavoriteTeams,
   loadLedger,
   loadRedFlagBlacklist,
@@ -57,6 +63,7 @@ import {
   loadSelectedProvider,
   saveAiConfig,
   saveCustomMatchesToday,
+  saveFavoriteMarkets,
   saveFavoriteTeams,
   saveLedger,
   saveRedFlagBlacklist,
@@ -107,6 +114,9 @@ export default function App() {
   const [favoriteTeams, setFavoriteTeams] = useState<string[]>(() =>
     loadFavoriteTeams()
   );
+  const [favoriteMarkets, setFavoriteMarkets] = useState<FavoriteMarketsMap>(() =>
+    loadFavoriteMarkets()
+  );
   const [redFlagBlacklist, setRedFlagBlacklist] = useState<RedFlagEntry[]>(() =>
     loadRedFlagBlacklist()
   );
@@ -131,6 +141,18 @@ export default function App() {
   const autoAttemptedDateRef = useRef<string | null>(null);
   const isGeneratingRef = useRef<boolean>(false);
   const idbHydratedRef = useRef<boolean>(false);
+  const [isIdbHydrated, setIsIdbHydrated] = useState<boolean>(false);
+
+  const [teamCatalog, setTeamCatalog] = useState<TeamCatalogPayload>(() => ({
+    teams: STARTER_TEAMS_FALLBACK,
+    totalCount: STARTER_TEAMS_FALLBACK.length,
+    syncedAt: '',
+    source: 'Offline Starter Catalog',
+    cached: true,
+  }));
+  const [isCatalogHydrated, setIsCatalogHydrated] = useState<boolean>(false);
+  const [isSyncingCatalog, setIsSyncingCatalog] = useState<boolean>(false);
+  const isSyncingCatalogRef = useRef<boolean>(false);
 
   const refreshProviders = useCallback(async () => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
@@ -148,36 +170,135 @@ export default function App() {
     }
   }, []);
 
+  const syncTeamCatalog = useCallback(async (forceRefresh = false) => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    if (isSyncingCatalogRef.current) return;
+    isSyncingCatalogRef.current = true;
+    setIsSyncingCatalog(true);
+    try {
+      const endpoint = forceRefresh
+        ? '/api/teams/catalog?refresh=1'
+        : '/api/teams/catalog';
+      const res = await fetch(endpoint, { cache: 'no-store' });
+      const { json } = await safeParseJsonResponse(res);
+      if (res.ok && json && Array.isArray(json.teams) && json.teams.length > 0) {
+        const nextPayload = json as unknown as TeamCatalogPayload;
+        setTeamCatalog(nextPayload);
+        await persistTeamCatalogToIndexedDB(nextPayload);
+      }
+    } catch {
+      // Keep existing cached catalog when offline or transient failure occurs
+    } finally {
+      isSyncingCatalogRef.current = false;
+      setIsSyncingCatalog(false);
+    }
+  }, []);
+
   // Query configured AI providers when online
   useEffect(() => {
     if (!isOnline) return;
     void refreshProviders();
   }, [isOnline, refreshProviders]);
 
+  // Hydrate global team catalog from IndexedDB on startup
+  useEffect(() => {
+    let active = true;
+    readTeamCatalogFromIndexedDB()
+      .then((cached) => {
+        if (!active) return;
+        if (cached && cached.teams.length > 0) {
+          setTeamCatalog(cached);
+        }
+        setIsCatalogHydrated(true);
+      })
+      .catch(() => {
+        if (!active) return;
+        setIsCatalogHydrated(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Auto-populate & periodically refresh (every 24h) global teams catalog when online
+  useEffect(() => {
+    if (!isOnline || !isCatalogHydrated) return;
+    const syncedMs = teamCatalog.syncedAt ? Date.parse(teamCatalog.syncedAt) : 0;
+    const isStale =
+      !syncedMs ||
+      Number.isNaN(syncedMs) ||
+      Date.now() - syncedMs > 24 * 60 * 60 * 1000 ||
+      teamCatalog.teams.length < 100;
+
+    if (isStale) {
+      void syncTeamCatalog(false);
+    }
+  }, [
+    isCatalogHydrated,
+    isOnline,
+    syncTeamCatalog,
+    teamCatalog.syncedAt,
+    teamCatalog.teams.length,
+  ]);
+
   // Hydrate from IndexedDB on local machine startup if localStorage was cleared
   useEffect(() => {
     let active = true;
-    readBundleFromIndexedDB().then((bundle) => {
-      if (!active) return;
-      idbHydratedRef.current = true;
-      if (!bundle) return;
+    readBundleFromIndexedDB()
+      .then((bundle) => {
+        if (!active) return;
+        idbHydratedRef.current = true;
+        if (!bundle) {
+          setIsIdbHydrated(true);
+          return;
+        }
 
-      setLedger((prev) => mergeLedgerMaps(prev, bundle.ledger ?? {}));
-      setFavoriteTeams((prev) =>
-        prev.length > 0 ? prev : bundle.favoriteTeams ?? []
-      );
-      setRedFlagBlacklist((prev) =>
-        prev.length > 0 ? prev : bundle.redFlagBlacklist ?? []
-      );
-      setCustomMatchesToday((prev) =>
-        prev.trim().length > 0 ? prev : bundle.customMatchesToday ?? ''
-      );
-      if (bundle.aiConfig && bundle.aiConfig.customPrompt) {
-        setAiConfig((prev) =>
-          prev.customPrompt.trim().length > 0 ? prev : bundle.aiConfig!
+        setLedger((prev) => mergeLedgerMaps(prev, bundle.ledger ?? {}));
+        setFavoriteTeams((prev) =>
+          prev.length > 0 ? prev : bundle.favoriteTeams ?? []
         );
-      }
-    });
+        if (bundle.favoriteMarkets) {
+          setFavoriteMarkets((prev) =>
+            Object.keys(prev).length > 0 ? prev : bundle.favoriteMarkets ?? {}
+          );
+        }
+        setRedFlagBlacklist((prev) =>
+          prev.length > 0 ? prev : bundle.redFlagBlacklist ?? []
+        );
+        setCustomMatchesToday((prev) =>
+          prev.trim().length > 0 ? prev : bundle.customMatchesToday ?? ''
+        );
+        if (bundle.schedulerSettings) {
+          setSchedulerSettings((prev) => ({
+            ...bundle.schedulerSettings!,
+            ...prev,
+            autoRunEnabled: prev.autoRunEnabled ?? bundle.schedulerSettings!.autoRunEnabled ?? true,
+            autoDeepSearch: prev.autoDeepSearch ?? bundle.schedulerSettings!.autoDeepSearch ?? true,
+            autoStartOnLaunch: prev.autoStartOnLaunch ?? bundle.schedulerSettings!.autoStartOnLaunch ?? true,
+          }));
+        }
+        if (bundle.aiConfig) {
+          setAiConfig((prev) => ({
+            ...prev,
+            searchMode: prev.searchMode || bundle.aiConfig!.searchMode || 'deep',
+            geminiModel: prev.geminiModel || bundle.aiConfig!.geminiModel || 'gemini-3.1-flash-lite',
+            customPrompt:
+              prev.customPrompt.trim().length > 0
+                ? prev.customPrompt
+                : bundle.aiConfig!.customPrompt ?? '',
+            useExclusiveCustomPrompt:
+              prev.customPrompt.trim().length > 0
+                ? prev.useExclusiveCustomPrompt
+                : bundle.aiConfig!.useExclusiveCustomPrompt ?? true,
+          }));
+        }
+        setIsIdbHydrated(true);
+      })
+      .catch(() => {
+        if (!active) return;
+        idbHydratedRef.current = true;
+        setIsIdbHydrated(true);
+      });
     return () => {
       active = false;
     };
@@ -187,18 +308,25 @@ export default function App() {
   useEffect(() => {
     saveLedger(ledger);
     saveFavoriteTeams(favoriteTeams);
+    saveFavoriteMarkets(favoriteMarkets);
     saveRedFlagBlacklist(redFlagBlacklist);
     saveCustomMatchesToday(customMatchesToday);
     saveSchedulerSettings(schedulerSettings);
     saveSelectedProvider(selectedProvider);
     saveAiConfig(aiConfig);
 
-    if (idbHydratedRef.current || Object.keys(ledger).length > 0 || aiConfig.customPrompt.trim().length > 0) {
+    if (
+      idbHydratedRef.current ||
+      Object.keys(ledger).length > 0 ||
+      aiConfig.customPrompt.trim().length > 0 ||
+      Object.keys(favoriteMarkets).length > 0
+    ) {
       void persistBundleToIndexedDB({
         version: 1,
         exportedAt: new Date().toISOString(),
         ledger,
         favoriteTeams,
+        favoriteMarkets,
         redFlagBlacklist,
         customMatchesToday,
         schedulerSettings,
@@ -208,6 +336,7 @@ export default function App() {
   }, [
     ledger,
     favoriteTeams,
+    favoriteMarkets,
     redFlagBlacklist,
     customMatchesToday,
     schedulerSettings,
@@ -278,11 +407,30 @@ export default function App() {
   }, [aiConfig, isTestingConnection, refreshProviders, selectedProvider]);
 
   const runSharkCardScan = useCallback(
-    async (options?: { targetDate?: string; isAutoRun?: boolean }) => {
+    async (options?: {
+      targetDate?: string;
+      isAutoRun?: boolean;
+      overrideConfig?: Partial<
+        Pick<
+          AiConfigSettings,
+          'searchMode' | 'customPrompt' | 'useExclusiveCustomPrompt'
+        >
+      >;
+    }) => {
       if (isGeneratingRef.current) return;
 
       const scanDate = options?.targetDate ?? selectedDate;
       const isAutoRun = Boolean(options?.isAutoRun);
+      const effectiveSearchMode =
+        options?.overrideConfig?.searchMode ??
+        (isAutoRun && schedulerSettings.autoDeepSearch !== false
+          ? 'deep'
+          : aiConfig.searchMode);
+      const effectiveCustomPrompt =
+        options?.overrideConfig?.customPrompt ?? aiConfig.customPrompt;
+      const effectiveExclusive =
+        options?.overrideConfig?.useExclusiveCustomPrompt ??
+        aiConfig.useExclusiveCustomPrompt;
 
       // Hybrid Offline-First Handling: queue scan locally when offline
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -312,6 +460,14 @@ export default function App() {
         (fav) => !redFlagBlacklist.some((b) => matchesBlacklistedTeam(fav, b.teamName))
       );
 
+      const safeFavoriteMarkets: Record<string, string> = {};
+      for (const fav of safeFavorites) {
+        const market = favoriteMarkets[fav.toLowerCase()];
+        if (market && market.trim()) {
+          safeFavoriteMarkets[fav.toLowerCase()] = market.trim();
+        }
+      }
+
       isGeneratingRef.current = true;
       setIsGenerating(true);
       setErrorMessage(null);
@@ -324,12 +480,13 @@ export default function App() {
           },
           body: JSON.stringify({
             provider: selectedProvider,
-            searchMode: aiConfig.searchMode,
+            searchMode: effectiveSearchMode,
             geminiModel: aiConfig.geminiModel,
-            customPrompt: aiConfig.customPrompt,
-            useExclusiveCustomPrompt: aiConfig.useExclusiveCustomPrompt,
+            customPrompt: effectiveCustomPrompt,
+            useExclusiveCustomPrompt: effectiveExclusive,
             customMatches: cleanedInput,
             favoriteTeams: safeFavorites,
+            favoriteTeamMarkets: safeFavoriteMarkets,
             blacklistedTeams: redFlagBlacklist.map((b) => ({
               teamName: b.teamName,
               note: b.note,
@@ -377,13 +534,15 @@ export default function App() {
             ...prev,
             lastAutoRunDateEAT: generatedCard.dateEAT,
           }));
-          triggerSlipsReadyNotification(
-            'Shark Syndicator · 08:00 AM EAT',
-            'Charles, your 5 daily slips and wager amounts are ready.'
-          );
-          setAutoReadyBanner(
-            'Charles, your 5 daily slips and wager amounts are ready.'
-          );
+          const promptDesc =
+            effectiveCustomPrompt.trim().length > 0
+              ? 'using your AI instruction prompt'
+              : 'using default strategy';
+          const readyText = `Charles, your 5 daily slips (${
+            effectiveSearchMode === 'deep' ? 'Deep Search' : 'Fast Search'
+          }, ${promptDesc}) are ready.`;
+          triggerSlipsReadyNotification('Shark Syndicator · Auto-Start Ready', readyText);
+          setAutoReadyBanner(readyText);
         }
       } catch (err: unknown) {
         if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -412,8 +571,10 @@ export default function App() {
       aiConfig.searchMode,
       aiConfig.useExclusiveCustomPrompt,
       customMatchesToday,
+      favoriteMarkets,
       favoriteTeams,
       redFlagBlacklist,
+      schedulerSettings.autoDeepSearch,
       selectedDate,
       selectedProvider,
     ]
@@ -433,14 +594,19 @@ export default function App() {
     });
   }, [isOnline, runSharkCardScan]);
 
-  // Daily 08:00 AM EAT Auto-Scheduler loop
+  // Auto-Start on Launch & Daily 08:00 AM EAT Auto-Scheduler loop (waits for IndexedDB prompt hydration)
   useEffect(() => {
+    if (!isIdbHydrated) return;
+
     const checkSchedule = () => {
-      if (!schedulerSettings.autoRunEnabled) return;
       if (isGeneratingRef.current) return;
 
       const clock = getEatClockParts(new Date());
-      if (!clock.isAfter0800EAT) return;
+      const shouldStartOnLaunch = schedulerSettings.autoStartOnLaunch !== false;
+      const shouldStartOnSchedule =
+        schedulerSettings.autoRunEnabled && clock.isAfter0800EAT;
+
+      if (!shouldStartOnLaunch && !shouldStartOnSchedule) return;
 
       const currentTodayCard = ledger[clock.dateEAT];
       const alreadyHasSlips = Boolean(
@@ -457,16 +623,26 @@ export default function App() {
         ...prev,
         lastAutoAttemptDateEAT: clock.dateEAT,
       }));
-      void runSharkCardScan({ targetDate: clock.dateEAT, isAutoRun: true });
+      void runSharkCardScan({
+        targetDate: clock.dateEAT,
+        isAutoRun: true,
+        overrideConfig:
+          schedulerSettings.autoDeepSearch !== false
+            ? { searchMode: 'deep' }
+            : undefined,
+      });
     };
 
     checkSchedule();
     const interval = window.setInterval(checkSchedule, 5000);
     return () => window.clearInterval(interval);
   }, [
+    isIdbHydrated,
     ledger,
     runSharkCardScan,
+    schedulerSettings.autoDeepSearch,
     schedulerSettings.autoRunEnabled,
+    schedulerSettings.autoStartOnLaunch,
     schedulerSettings.lastAutoAttemptDateEAT,
     schedulerSettings.lastAutoRunDateEAT,
   ]);
@@ -499,7 +675,21 @@ export default function App() {
     }));
   }
 
-  function handleAddFavoriteTeam(team: string) {
+  function handleToggleAutoDeepSearch() {
+    setSchedulerSettings((prev) => ({
+      ...prev,
+      autoDeepSearch: prev.autoDeepSearch === false,
+    }));
+  }
+
+  function handleToggleAutoStartOnLaunch() {
+    setSchedulerSettings((prev) => ({
+      ...prev,
+      autoStartOnLaunch: prev.autoStartOnLaunch === false,
+    }));
+  }
+
+  function handleAddFavoriteTeam(team: string, bestMarket?: string) {
     const trimmed = team.trim();
     if (!trimmed) return;
 
@@ -519,10 +709,54 @@ export default function App() {
       }
       return [...prev, trimmed];
     });
+
+    if (typeof bestMarket === 'string' && bestMarket.trim()) {
+      const cleanMarket = bestMarket.trim();
+      setFavoriteMarkets((prev) => ({
+        ...prev,
+        [trimmed.toLowerCase()]: cleanMarket,
+      }));
+    }
   }
 
   function handleRemoveFavoriteTeam(team: string) {
-    setFavoriteTeams((prev) => prev.filter((item) => item !== team));
+    const key = team.trim().toLowerCase();
+    setFavoriteTeams((prev) =>
+      prev.filter((item) => item.toLowerCase() !== key)
+    );
+    setFavoriteMarkets((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }
+
+  function handleToggleFavoriteTeam(team: string) {
+    const trimmed = team.trim();
+    if (!trimmed) return;
+    const exists = favoriteTeams.some(
+      (existing) => existing.toLowerCase() === trimmed.toLowerCase()
+    );
+    if (exists) {
+      handleRemoveFavoriteTeam(trimmed);
+    } else {
+      handleAddFavoriteTeam(trimmed);
+    }
+  }
+
+  function handleChangeFavoriteMarket(team: string, market: string) {
+    const key = team.trim().toLowerCase();
+    if (!key) return;
+    setFavoriteMarkets((prev) => {
+      const next = { ...prev };
+      if (!market.trim()) {
+        delete next[key];
+      } else {
+        next[key] = market;
+      }
+      return next;
+    });
   }
 
   function handleChangeCustomMatchesToday(rawValue: string) {
@@ -565,6 +799,15 @@ export default function App() {
       setFavoriteTeams((prev) =>
         prev.filter((fav) => !matchesBlacklistedTeam(fav, cleanTeam))
       );
+      setFavoriteMarkets((prev) => {
+        const next: FavoriteMarketsMap = {};
+        for (const [k, v] of Object.entries(prev)) {
+          if (!matchesBlacklistedTeam(k, cleanTeam)) {
+            next[k] = v;
+          }
+        }
+        return next;
+      });
     }
 
     const { cleanedInput, blockedTeams } = sanitizeCustomMatchesAgainstBlacklist(
@@ -646,6 +889,7 @@ export default function App() {
       exportedAt: new Date().toISOString(),
       ledger,
       favoriteTeams,
+      favoriteMarkets,
       redFlagBlacklist,
       customMatchesToday,
       schedulerSettings,
@@ -667,6 +911,7 @@ export default function App() {
         }
         setLedger(parsed.ledger);
         setFavoriteTeams(parsed.favoriteTeams);
+        setFavoriteMarkets(parsed.favoriteMarkets ?? {});
         setRedFlagBlacklist(parsed.redFlagBlacklist);
         setCustomMatchesToday(parsed.customMatchesToday ?? '');
         if (parsed.schedulerSettings) {
@@ -685,7 +930,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#E8F8F9] text-slate-900">
+    <div className="min-h-screen bg-gradient-to-b from-[#0A1336] via-[#17327A] to-[#114B29] text-white">
       <HeaderBar
         activePanel={activePanel}
         onSelectPanel={setActivePanel}
@@ -743,9 +988,16 @@ export default function App() {
         {activePanel === 'teams' && (
           <div className="pb-12">
             <TeamsAndBlacklistPanel
+              teamCatalog={teamCatalog}
+              isOnline={isOnline}
+              isSyncingCatalog={isSyncingCatalog}
+              onSyncCatalog={(force) => void syncTeamCatalog(force)}
               favoriteTeams={favoriteTeams}
+              favoriteMarkets={favoriteMarkets}
               onAddFavoriteTeam={handleAddFavoriteTeam}
               onRemoveFavoriteTeam={handleRemoveFavoriteTeam}
+              onToggleFavoriteTeam={handleToggleFavoriteTeam}
+              onChangeFavoriteMarket={handleChangeFavoriteMarket}
               customMatchesToday={customMatchesToday}
               onChangeCustomMatchesToday={handleChangeCustomMatchesToday}
               redFlagBlacklist={redFlagBlacklist}
@@ -800,6 +1052,12 @@ export default function App() {
               providerAvailability={providerAvailability}
               autoRunEnabled={schedulerSettings.autoRunEnabled}
               onToggleAutoRun={handleToggleAutoRun}
+              autoDeepSearch={schedulerSettings.autoDeepSearch !== false}
+              onToggleAutoDeepSearch={handleToggleAutoDeepSearch}
+              autoStartOnLaunch={schedulerSettings.autoStartOnLaunch !== false}
+              onToggleAutoStartOnLaunch={handleToggleAutoStartOnLaunch}
+              aiConfig={aiConfig}
+              onOpenITPanel={() => setActivePanel('it')}
               notificationPermission={notificationPermission}
               onEnableNotifications={handleEnableNotifications}
               onTestChime={handleTestChime}
@@ -811,7 +1069,15 @@ export default function App() {
               autoReadyBanner={autoReadyBanner}
               onDismissAutoReadyBanner={() => setAutoReadyBanner(null)}
               errorMessage={errorMessage}
-              onGenerate={() => void runSharkCardScan({ targetDate: selectedDate })}
+              onGenerate={() =>
+                void runSharkCardScan({
+                  targetDate: selectedDate,
+                  overrideConfig:
+                    schedulerSettings.autoDeepSearch !== false
+                      ? { searchMode: 'deep' }
+                      : undefined,
+                })
+              }
             />
 
             <BriefingBanner activeCard={activeCard} />
@@ -832,6 +1098,17 @@ export default function App() {
             isTestingConnection={isTestingConnection}
             connectionTestResult={connectionTestResult}
             onRunConnectionTest={() => void handleRunConnectionTest()}
+            onSaveAndRunDeepSearch={(savedConfig) => {
+              setActivePanel('slips');
+              void runSharkCardScan({
+                targetDate: selectedDate,
+                overrideConfig: {
+                  searchMode: 'deep',
+                  customPrompt: savedConfig.customPrompt,
+                  useExclusiveCustomPrompt: savedConfig.useExclusiveCustomPrompt,
+                },
+              });
+            }}
             lastScanLatencyMs={activeCard?.latencyMs}
             lastProviderUsed={activeCard?.providerUsed}
           />

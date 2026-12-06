@@ -10,6 +10,7 @@ import {
 
 const LEDGER_STORAGE_KEY = 'shark_syndicator_ledger_v1';
 const FAVORITES_STORAGE_KEY = 'shark_syndicator_favorites_v1';
+const FAVORITE_MARKETS_STORAGE_KEY = 'shark_syndicator_favorite_markets_v1';
 const BLACKLIST_STORAGE_KEY = 'shark_syndicator_redflag_blacklist_v1';
 const CUSTOM_MATCHES_STORAGE_KEY = 'shark_syndicator_custom_matches_v1';
 const SCHEDULER_STORAGE_KEY = 'shark_syndicator_scheduler_v1';
@@ -46,7 +47,7 @@ export function loadAiConfig(): AiConfigSettings {
     const raw = localStorage.getItem(AI_CONFIG_STORAGE_KEY);
     if (!raw) {
       return {
-        searchMode: 'fast',
+        searchMode: 'deep',
         geminiModel: 'gemini-3.1-flash-lite',
         customPrompt: '',
         useExclusiveCustomPrompt: true,
@@ -54,7 +55,7 @@ export function loadAiConfig(): AiConfigSettings {
     }
     const parsed = JSON.parse(raw) as Partial<AiConfigSettings>;
     return {
-      searchMode: parsed.searchMode === 'deep' ? 'deep' : 'fast',
+      searchMode: parsed.searchMode === 'fast' ? 'fast' : 'deep',
       geminiModel:
         parsed.geminiModel === 'gemini-4-hydrogen'
           ? 'gemini-4-hydrogen'
@@ -67,7 +68,7 @@ export function loadAiConfig(): AiConfigSettings {
     };
   } catch {
     return {
-      searchMode: 'fast',
+      searchMode: 'deep',
       geminiModel: 'gemini-3.1-flash-lite',
       customPrompt: '',
       useExclusiveCustomPrompt: true,
@@ -128,6 +129,36 @@ export function saveFavoriteTeams(teams: string[]): void {
   }
 }
 
+export type FavoriteMarketsMap = Record<string, string>;
+
+export function loadFavoriteMarkets(): FavoriteMarketsMap {
+  try {
+    const raw = localStorage.getItem(FAVORITE_MARKETS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {};
+    }
+    const clean: FavoriteMarketsMap = {};
+    for (const [key, val] of Object.entries(parsed)) {
+      if (typeof key === 'string' && typeof val === 'string' && val.trim()) {
+        clean[key.trim().toLowerCase()] = val.trim();
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+export function saveFavoriteMarkets(markets: FavoriteMarketsMap): void {
+  try {
+    localStorage.setItem(FAVORITE_MARKETS_STORAGE_KEY, JSON.stringify(markets));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export function loadRedFlagBlacklist(): RedFlagEntry[] {
   try {
     const raw = localStorage.getItem(BLACKLIST_STORAGE_KEY);
@@ -169,6 +200,8 @@ export function loadSchedulerSettings(): SchedulerSettings {
     if (!raw) {
       return {
         autoRunEnabled: true,
+        autoDeepSearch: true,
+        autoStartOnLaunch: true,
         lastAutoRunDateEAT: null,
         lastAutoAttemptDateEAT: null,
       };
@@ -176,12 +209,16 @@ export function loadSchedulerSettings(): SchedulerSettings {
     const parsed = JSON.parse(raw) as Partial<SchedulerSettings>;
     return {
       autoRunEnabled: parsed.autoRunEnabled ?? true,
+      autoDeepSearch: parsed.autoDeepSearch ?? true,
+      autoStartOnLaunch: parsed.autoStartOnLaunch ?? true,
       lastAutoRunDateEAT: parsed.lastAutoRunDateEAT ?? null,
       lastAutoAttemptDateEAT: parsed.lastAutoAttemptDateEAT ?? null,
     };
   } catch {
     return {
       autoRunEnabled: true,
+      autoDeepSearch: true,
+      autoStartOnLaunch: true,
       lastAutoRunDateEAT: null,
       lastAutoAttemptDateEAT: null,
     };

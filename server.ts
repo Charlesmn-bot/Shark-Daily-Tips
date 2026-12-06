@@ -14,6 +14,7 @@ import {
   testAiProviderConnection,
   TestConnectionInput,
 } from './lib/sharkGenerator.ts';
+import { getGlobalTeamCatalog } from './lib/teamCatalog.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -81,6 +82,18 @@ async function startServer() {
       runtime: 'express',
       googleSearchEnabled: true,
     });
+  });
+
+  app.get('/api/teams/catalog', async (req, res) => {
+    try {
+      const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+      const payload = await getGlobalTeamCatalog({ forceRefresh });
+      res.json(payload);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to load team catalog.';
+      res.status(502).json({ error: msg });
+    }
   });
 
   app.post('/api/ai/test', async (req, res) => {

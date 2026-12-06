@@ -35,6 +35,7 @@ interface ITIntegrationPanelProps {
   isTestingConnection: boolean;
   connectionTestResult: AiConnectionTestResult | null;
   onRunConnectionTest: () => void;
+  onSaveAndRunDeepSearch?: (savedConfig: AiConfigSettings) => void;
   lastScanLatencyMs?: number;
   lastProviderUsed?: string;
 }
@@ -77,6 +78,7 @@ export function ITIntegrationPanel({
   isTestingConnection,
   connectionTestResult,
   onRunConnectionTest,
+  onSaveAndRunDeepSearch,
   lastScanLatencyMs,
   lastProviderUsed,
 }: ITIntegrationPanelProps) {
@@ -112,17 +114,31 @@ export function ITIntegrationPanel({
     setPromptSavedNotice(false);
   }
 
-  function handleSavePrompt() {
-    onChangeAiConfig({
+  function buildSavedConfig(): AiConfigSettings {
+    return {
       ...aiConfig,
       customPrompt: aiConfig.customPrompt,
       useExclusiveCustomPrompt:
         aiConfig.customPrompt.trim().length > 0
           ? aiConfig.useExclusiveCustomPrompt
           : false,
-    });
+    };
+  }
+
+  function handleSavePrompt() {
+    onChangeAiConfig(buildSavedConfig());
     setPromptSavedNotice(true);
     window.setTimeout(() => setPromptSavedNotice(false), 3000);
+  }
+
+  function handleSaveAndRunDeepSearchClick() {
+    const nextConfig: AiConfigSettings = {
+      ...buildSavedConfig(),
+      searchMode: 'deep',
+    };
+    onChangeAiConfig(nextConfig);
+    setPromptSavedNotice(true);
+    onSaveAndRunDeepSearch?.(nextConfig);
   }
 
   function handleClearPrompt() {
@@ -143,10 +159,10 @@ export function ITIntegrationPanel({
       {/* Top Overview Row */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">
+          <h1 className="font-display text-2xl font-bold tracking-tight text-white">
             IT &amp; AI Integration Console
           </h1>
-          <p className="mt-0.5 text-xs text-slate-600">
+          <p className="mt-0.5 text-xs text-blue-100/90">
             Paste your exact AI instructions prompt, verify server-side AI connections, and configure Google Internet Search depth and speed.
           </p>
         </div>
@@ -156,7 +172,7 @@ export function ITIntegrationPanel({
             type="button"
             onClick={onRefreshProviders}
             disabled={!isOnline || isRefreshingProviders}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-200 bg-white px-3.5 py-2 text-xs font-semibold text-cyan-900 transition-colors hover:border-cyan-400 hover:bg-cyan-50 disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300/40 bg-[#172B66] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:border-green-400 hover:bg-[#1E3A8A] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${isRefreshingProviders ? 'animate-spin' : ''}`}
@@ -169,7 +185,7 @@ export function ITIntegrationPanel({
             type="button"
             onClick={onRunConnectionTest}
             disabled={!isOnline || isTestingConnection}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-600 disabled:cursor-not-allowed disabled:bg-emerald-900/40 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-green-500 px-4 py-2 text-xs font-bold text-slate-950 transition-colors hover:bg-green-400 disabled:cursor-not-allowed disabled:bg-green-900/40 whitespace-nowrap shrink-0"
           >
             {isTestingConnection ? (
               <>
@@ -187,15 +203,15 @@ export function ITIntegrationPanel({
       </div>
 
       {/* Custom AI Instructions Prompt Slot (Exact & Exclusive Instructions) */}
-      <div className="rounded-xl border border-cyan-200 bg-white p-5 shadow-xs">
-        <div className="flex flex-col gap-3 border-b border-cyan-100 pb-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="rounded-xl border border-blue-200 bg-white p-5 text-slate-900 shadow-md">
+        <div className="flex flex-col gap-3 border-b border-blue-100 pb-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="flex items-center gap-2 font-display text-base font-bold text-slate-900">
-              <FileText className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+              <FileText className="h-4 w-4 text-green-700" aria-hidden="true" />
               <span>AI Instructions Prompt (Exact &amp; Exclusive)</span>
             </h2>
             <p className="mt-0.5 text-xs text-slate-600">
-              Paste your exact prompt below. When enabled, the AI follows these instructions exclusively when searching and generating all slips.
+              Paste your exact prompt below. Used automatically on manual scans and Auto-Start Deep Search runs.
             </p>
           </div>
 
@@ -213,13 +229,13 @@ export function ITIntegrationPanel({
               }
               className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0 ${
                 isCustomExclusiveActive
-                  ? 'border-emerald-300 bg-emerald-50 text-emerald-950'
-                  : 'border-cyan-200 bg-[#F4FBFB] text-slate-700 hover:border-cyan-400'
+                  ? 'border-green-300 bg-green-50 text-green-950'
+                  : 'border-blue-200 bg-slate-50 text-slate-700 hover:border-blue-400'
               }`}
             >
               <span
                 className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
-                  isCustomExclusiveActive ? 'bg-emerald-600' : 'bg-slate-300'
+                  isCustomExclusiveActive ? 'bg-green-600' : 'bg-slate-300'
                 }`}
               >
                 <span
@@ -247,7 +263,7 @@ export function ITIntegrationPanel({
             value={aiConfig.customPrompt}
             onChange={(e) => handleCustomPromptChange(e.target.value)}
             placeholder="Paste your exact AI instructions prompt here (e.g. match selection criteria, target odds, stake rules, markets, leagues, exclusions, and analysis steps). When 'Run Exclusively' is on, these instructions replace the built-in strategy rules completely."
-            className="w-full rounded-lg border border-cyan-300 bg-[#F4FBFB] px-3.5 py-3 font-mono text-xs leading-relaxed text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-cyan-600 focus:bg-white focus:outline-none"
+            className="w-full rounded-lg border border-blue-200 bg-slate-50 px-3.5 py-3 font-mono text-xs leading-relaxed text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
           />
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
@@ -255,7 +271,7 @@ export function ITIntegrationPanel({
               Active Mode:{' '}
               <strong
                 className={
-                  isCustomExclusiveActive ? 'text-emerald-700' : 'text-cyan-800'
+                  isCustomExclusiveActive ? 'text-green-700' : 'text-blue-800'
                 }
               >
                 {isCustomExclusiveActive
@@ -268,7 +284,7 @@ export function ITIntegrationPanel({
 
             <div className="flex flex-wrap items-center gap-2">
               {promptSavedNotice && (
-                <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
+                <span className="inline-flex items-center gap-1 text-xs font-semibold text-green-700">
                   <Check className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Prompt Saved</span>
                 </span>
@@ -278,7 +294,7 @@ export function ITIntegrationPanel({
                 type="button"
                 onClick={handleClearPrompt}
                 disabled={aiConfig.customPrompt.length === 0}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-800 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-800 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0"
               >
                 <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Clear Prompt</span>
@@ -287,11 +303,23 @@ export function ITIntegrationPanel({
               <button
                 type="button"
                 onClick={handleSavePrompt}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-600 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-green-700 bg-white px-3.5 py-1.5 text-xs font-semibold text-green-800 transition-colors hover:bg-green-50 whitespace-nowrap shrink-0"
               >
                 <Check className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Save Prompt</span>
               </button>
+
+              {onSaveAndRunDeepSearch && (
+                <button
+                  type="button"
+                  onClick={handleSaveAndRunDeepSearchClick}
+                  disabled={!isOnline}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-green-700 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-green-600 disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Save &amp; Run Deep Search</span>
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -300,10 +328,10 @@ export function ITIntegrationPanel({
       {/* Main Grid: Provider Status + Search & Speed Controls */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Left: Live Provider Connection Matrix */}
-        <div className="rounded-xl border border-cyan-200 bg-white p-5 lg:col-span-7">
-          <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-cyan-100 pb-3">
+        <div className="rounded-xl border border-blue-200 bg-white p-5 text-slate-900 shadow-md lg:col-span-7">
+          <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-blue-100 pb-3">
             <h2 className="flex items-center gap-2 font-display text-base font-bold text-slate-900">
-              <Server className="h-4 w-4 text-cyan-700" aria-hidden="true" />
+              <Server className="h-4 w-4 text-blue-700" aria-hidden="true" />
               <span>AI API Providers</span>
             </h2>
             <p className="font-mono text-xs text-slate-600 tabular-nums">
@@ -314,7 +342,7 @@ export function ITIntegrationPanel({
             </p>
           </div>
 
-          <div className="mt-3 divide-y divide-cyan-100">
+          <div className="mt-3 divide-y divide-blue-100">
             {PROVIDER_ROWS.map((row) => {
               const isReady = providerAvailability[row.id];
               const isSelected = selectedProvider === row.id;
@@ -327,7 +355,7 @@ export function ITIntegrationPanel({
                     <div className="flex items-center gap-2">
                       {isReady ? (
                         <CheckCircle2
-                          className="h-4 w-4 text-emerald-600 shrink-0"
+                          className="h-4 w-4 text-green-600 shrink-0"
                           aria-hidden="true"
                         />
                       ) : (
@@ -345,7 +373,7 @@ export function ITIntegrationPanel({
                     </div>
                     <p className="mt-1 text-xs text-slate-600">
                       {row.capabilities} · Env:{' '}
-                      <code className="font-mono text-[11px] font-semibold text-cyan-800">
+                      <code className="font-mono text-[11px] font-semibold text-blue-800">
                         {row.envVar}
                       </code>
                     </p>
@@ -356,8 +384,8 @@ export function ITIntegrationPanel({
                     onClick={() => onChangeProvider(row.id)}
                     className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                       isSelected
-                        ? 'border-emerald-700 bg-emerald-700 text-white'
-                        : 'border-cyan-200 bg-cyan-50/70 text-cyan-900 hover:border-cyan-400 hover:bg-cyan-100'
+                        ? 'border-green-700 bg-green-700 text-white'
+                        : 'border-blue-200 bg-blue-50/70 text-blue-900 hover:border-blue-400 hover:bg-blue-100'
                     }`}
                   >
                     {isSelected ? 'Active Engine' : 'Use Engine'}
@@ -367,7 +395,7 @@ export function ITIntegrationPanel({
             })}
           </div>
 
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-cyan-100 pt-3">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-blue-100 pt-3">
             <span className="text-xs text-slate-600">
               Auto Failover tries Gemini first, then Perplexity, then Claude automatically.
             </span>
@@ -376,8 +404,8 @@ export function ITIntegrationPanel({
               onClick={() => onChangeProvider('auto')}
               className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 selectedProvider === 'auto'
-                  ? 'border-emerald-700 bg-emerald-700 text-white'
-                  : 'border-cyan-200 bg-cyan-50/70 text-cyan-900 hover:border-cyan-400'
+                  ? 'border-green-700 bg-green-700 text-white'
+                  : 'border-blue-200 bg-blue-50/70 text-blue-900 hover:border-blue-400'
               }`}
             >
               {selectedProvider === 'auto'
@@ -388,14 +416,14 @@ export function ITIntegrationPanel({
         </div>
 
         {/* Right: Google Deep Search & Speed Tuning */}
-        <div className="rounded-xl border border-cyan-200 bg-white p-5 lg:col-span-5">
-          <div className="flex items-baseline justify-between gap-2 border-b border-cyan-100 pb-3">
+        <div className="rounded-xl border border-blue-200 bg-white p-5 text-slate-900 shadow-md lg:col-span-5">
+          <div className="flex items-baseline justify-between gap-2 border-b border-blue-100 pb-3">
             <h2 className="flex items-center gap-2 font-display text-base font-bold text-slate-900">
-              <Globe className="h-4 w-4 text-cyan-700" aria-hidden="true" />
+              <Globe className="h-4 w-4 text-blue-700" aria-hidden="true" />
               <span>Google Search &amp; Speed</span>
             </h2>
             {typeof lastScanLatencyMs === 'number' && lastScanLatencyMs > 0 && (
-              <span className="font-mono text-xs font-semibold text-emerald-700 tabular-nums">
+              <span className="font-mono text-xs font-semibold text-green-700 tabular-nums">
                 Last scan: {(lastScanLatencyMs / 1000).toFixed(1)}s
               </span>
             )}
@@ -417,12 +445,12 @@ export function ITIntegrationPanel({
                   onClick={() => setSearchMode('fast')}
                   className={`rounded-lg border p-3 text-left transition-colors ${
                     aiConfig.searchMode === 'fast'
-                      ? 'border-emerald-600 bg-emerald-50 text-slate-900'
-                      : 'border-cyan-200 bg-slate-50 text-slate-700 hover:border-cyan-400'
+                      ? 'border-green-600 bg-green-50 text-slate-900'
+                      : 'border-blue-200 bg-slate-50 text-slate-700 hover:border-blue-400'
                   }`}
                 >
                   <div className="flex items-center gap-1.5 text-xs font-bold">
-                    <Zap className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+                    <Zap className="h-3.5 w-3.5 text-green-700" aria-hidden="true" />
                     <span>Fast Flash Search</span>
                   </div>
                   <p className="mt-1 text-[11px] text-slate-600">
@@ -435,12 +463,12 @@ export function ITIntegrationPanel({
                   onClick={() => setSearchMode('deep')}
                   className={`rounded-lg border p-3 text-left transition-colors ${
                     aiConfig.searchMode === 'deep'
-                      ? 'border-emerald-600 bg-emerald-50 text-slate-900'
-                      : 'border-cyan-200 bg-slate-50 text-slate-700 hover:border-cyan-400'
+                      ? 'border-blue-600 bg-blue-50 text-slate-900'
+                      : 'border-blue-200 bg-slate-50 text-slate-700 hover:border-blue-400'
                   }`}
                 >
                   <div className="flex items-center gap-1.5 text-xs font-bold">
-                    <Globe className="h-3.5 w-3.5 text-cyan-700" aria-hidden="true" />
+                    <Globe className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
                     <span>Deep Google Search</span>
                   </div>
                   <p className="mt-1 text-[11px] text-slate-600">
@@ -451,7 +479,7 @@ export function ITIntegrationPanel({
             </div>
 
             {/* Gemini Model Selection */}
-            <div className="border-t border-cyan-100 pt-4">
+            <div className="border-t border-blue-100 pt-4">
               <p className="text-xs font-semibold text-slate-800">
                 Primary Gemini Model
               </p>
@@ -461,15 +489,15 @@ export function ITIntegrationPanel({
                   onClick={() => setGeminiModel('gemini-3.1-flash-lite')}
                   className={`rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
                     aiConfig.geminiModel === 'gemini-3.1-flash-lite'
-                      ? 'border-cyan-700 bg-cyan-700 text-white'
-                      : 'border-cyan-200 bg-slate-50 text-slate-800 hover:border-cyan-400'
+                      ? 'border-blue-800 bg-[#132968] text-white'
+                      : 'border-blue-200 bg-slate-50 text-slate-800 hover:border-blue-400'
                   }`}
                 >
                   <p className="font-semibold">Flash-Lite (Fastest)</p>
                   <p
                     className={`mt-0.5 text-[11px] ${
                       aiConfig.geminiModel === 'gemini-3.1-flash-lite'
-                        ? 'text-cyan-100'
+                        ? 'text-blue-100'
                         : 'text-slate-500'
                     }`}
                   >
@@ -482,15 +510,15 @@ export function ITIntegrationPanel({
                   onClick={() => setGeminiModel('gemini-4-hydrogen')}
                   className={`rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
                     aiConfig.geminiModel === 'gemini-4-hydrogen'
-                      ? 'border-cyan-700 bg-cyan-700 text-white'
-                      : 'border-cyan-200 bg-slate-50 text-slate-800 hover:border-cyan-400'
+                      ? 'border-blue-800 bg-[#132968] text-white'
+                      : 'border-blue-200 bg-slate-50 text-slate-800 hover:border-blue-400'
                   }`}
                 >
                   <p className="font-semibold">Hydrogen (Reasoning)</p>
                   <p
                     className={`mt-0.5 text-[11px] ${
                       aiConfig.geminiModel === 'gemini-4-hydrogen'
-                        ? 'text-cyan-100'
+                        ? 'text-blue-100'
                         : 'text-slate-500'
                     }`}
                   >
@@ -516,16 +544,16 @@ export function ITIntegrationPanel({
       {connectionTestResult && (
         <div
           role="status"
-          className={`rounded-xl border p-5 ${
+          className={`rounded-xl border p-5 shadow-md ${
             connectionTestResult.ok
-              ? 'border-emerald-300 bg-emerald-50 text-slate-900'
+              ? 'border-green-300 bg-green-50 text-slate-900'
               : 'border-red-300 bg-red-50 text-red-950'
           }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               {connectionTestResult.ok ? (
-                <CheckCircle2 className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+                <CheckCircle2 className="h-4 w-4 text-green-700" aria-hidden="true" />
               ) : (
                 <XCircle className="h-4 w-4 text-red-700" aria-hidden="true" />
               )}
@@ -552,14 +580,14 @@ export function ITIntegrationPanel({
           </p>
 
           {connectionTestResult.sampleSources.length > 0 && (
-            <div className="mt-3 flex flex-wrap gap-3 border-t border-emerald-200 pt-2.5">
+            <div className="mt-3 flex flex-wrap gap-3 border-t border-green-200 pt-2.5">
               {connectionTestResult.sampleSources.map((src) => (
                 <a
                   key={src.uri}
                   href={src.uri}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-xs font-medium text-emerald-800 underline underline-offset-2 hover:text-emerald-950"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-green-800 underline underline-offset-2 hover:text-green-950"
                 >
                   <span className="max-w-[220px] truncate">{src.title}</span>
                   <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -571,9 +599,9 @@ export function ITIntegrationPanel({
       )}
 
       {/* Secure Server-Side Integration Instructions (No Browser Key Inputs) */}
-      <div className="rounded-xl border border-cyan-200 bg-white p-5">
-        <div className="flex items-center gap-2 border-b border-cyan-100 pb-3">
-          <ShieldCheck className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+      <div className="rounded-xl border border-blue-200 bg-white p-5 text-slate-900 shadow-md">
+        <div className="flex items-center gap-2 border-b border-blue-100 pb-3">
+          <ShieldCheck className="h-4 w-4 text-green-700" aria-hidden="true" />
           <h2 className="font-display text-base font-bold text-slate-900">
             How to Connect API Keys Securely
           </h2>
@@ -584,17 +612,17 @@ export function ITIntegrationPanel({
             <p className="font-bold text-slate-900">1. Google AI Studio</p>
             <p className="mt-1 leading-relaxed">
               Open <strong>Settings &gt; Secrets</strong> in the top-right AI Studio menu and add{' '}
-              <code className="font-mono font-semibold text-cyan-800">GEMINI_API_KEY</code>,{' '}
-              <code className="font-mono font-semibold text-cyan-800">PERPLEXITY_API_KEY</code>, or{' '}
-              <code className="font-mono font-semibold text-cyan-800">ANTHROPIC_API_KEY</code>.
+              <code className="font-mono font-semibold text-blue-800">GEMINI_API_KEY</code>,{' '}
+              <code className="font-mono font-semibold text-blue-800">PERPLEXITY_API_KEY</code>, or{' '}
+              <code className="font-mono font-semibold text-blue-800">ANTHROPIC_API_KEY</code>.
             </p>
           </div>
 
           <div>
             <p className="font-bold text-slate-900">2. Local Machine</p>
             <p className="mt-1 leading-relaxed">
-              Place your server keys in a local <code className="font-mono font-semibold text-cyan-800">.env</code> file next to{' '}
-              <code className="font-mono font-semibold text-cyan-800">.env.example</code> and restart the local server so keys stay private off the browser.
+              Place your server keys in a local <code className="font-mono font-semibold text-blue-800">.env</code> file next to{' '}
+              <code className="font-mono font-semibold text-blue-800">.env.example</code> and restart the local server so keys stay private off the browser.
             </p>
           </div>
 

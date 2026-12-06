@@ -147,7 +147,7 @@ function CompactMonthCalendar({
   }, [year, monthIndex]);
 
   return (
-    <div className="rounded-lg border border-cyan-200 bg-[#F4FBFB] p-3">
+    <div className="rounded-lg border border-blue-200 bg-slate-50 p-3">
       <div className="flex items-center justify-between gap-2">
         <div>
           <span className="text-[10px] font-semibold text-slate-500">{label}</span>
@@ -161,7 +161,7 @@ function CompactMonthCalendar({
             type="button"
             onClick={onPrev}
             aria-label={`Previous month for ${label}`}
-            className="flex h-6 w-6 items-center justify-center rounded border border-cyan-200 bg-white text-slate-700 hover:border-cyan-500 hover:text-slate-950"
+            className="flex h-6 w-6 items-center justify-center rounded border border-blue-200 bg-white text-slate-700 hover:border-blue-500 hover:text-slate-950"
           >
             <ChevronLeft className="h-3 w-3" aria-hidden="true" />
           </button>
@@ -169,7 +169,7 @@ function CompactMonthCalendar({
             type="button"
             onClick={onNext}
             aria-label={`Next month for ${label}`}
-            className="flex h-6 w-6 items-center justify-center rounded border border-cyan-200 bg-white text-slate-700 hover:border-cyan-500 hover:text-slate-950"
+            className="flex h-6 w-6 items-center justify-center rounded border border-blue-200 bg-white text-slate-700 hover:border-blue-500 hover:text-slate-950"
           >
             <ChevronRight className="h-3 w-3" aria-hidden="true" />
           </button>
@@ -177,11 +177,11 @@ function CompactMonthCalendar({
       </div>
 
       {/* Compact Month Stats */}
-      <div className="mt-2 flex items-center justify-between border-y border-cyan-100 py-1.5 text-[10px]">
+      <div className="mt-2 flex items-center justify-between border-y border-blue-100 py-1.5 text-[10px]">
         <span
           className={`font-mono font-bold tabular-nums ${
             metrics.netProfit > 0
-              ? 'text-emerald-700'
+              ? 'text-green-700'
               : metrics.netProfit < 0
                 ? 'text-red-700'
                 : 'text-slate-700'
@@ -213,7 +213,7 @@ function CompactMonthCalendar({
         {calendarCells.map((cell, idx) => {
           if (!cell.dateKey || !cell.dayNum) {
             return (
-              <div key={`blank-${idx}`} className="h-9 rounded bg-cyan-50/60" />
+              <div key={`blank-${idx}`} className="h-9 rounded bg-blue-50/50" />
             );
           }
 
@@ -223,7 +223,7 @@ function CompactMonthCalendar({
           const isToday = cell.dateKey === todayEAT;
 
           let cellColorClass =
-            'border-cyan-200 bg-white text-slate-900 hover:border-cyan-500';
+            'border-blue-200 bg-white text-slate-900 hover:border-blue-500';
           let statusText = '';
 
           if (
@@ -233,7 +233,7 @@ function CompactMonthCalendar({
             if (summary.netProfitLossKES > 0) {
               // Total Win Day -> Green
               cellColorClass =
-                'border-emerald-700 bg-emerald-600 text-white hover:bg-emerald-500';
+                'border-green-700 bg-green-600 text-white hover:bg-green-500';
               statusText = formatCompactKES(summary.netProfitLossKES);
             } else if (summary.netProfitLossKES < 0) {
               // Lost Day -> Red
@@ -254,7 +254,7 @@ function CompactMonthCalendar({
               onClick={() => onSelectDate(cell.dateKey!)}
               title={`${cell.dateKey}${statusText ? ` (${statusText})` : ''}`}
               className={`flex h-9 flex-col justify-between rounded border p-1 text-left transition-colors ${cellColorClass} ${
-                isSelected ? 'ring-2 ring-cyan-800 ring-offset-1 ring-offset-white' : ''
+                isSelected ? 'ring-2 ring-blue-800 ring-offset-1 ring-offset-white' : ''
               }`}
             >
               <div className="flex items-center justify-between leading-none">
@@ -349,10 +349,10 @@ export function BankrollCalendarLedger({
     <section id="bankroll" aria-label="Bankroll Ledger and Comparison Calendars" className="mt-10 pb-12">
       <div className="mb-4 flex flex-wrap items-baseline justify-between gap-3">
         <div>
-          <h2 className="font-display text-xl font-bold tracking-tight text-slate-900">
+          <h2 className="font-display text-xl font-bold tracking-tight text-white">
             Daily Bankroll Ledger &amp; Dual Comparison Calendars
           </h2>
-          <p className="mt-0.5 text-xs text-slate-600">
+          <p className="mt-0.5 text-xs text-blue-100/90">
             Compare any two months side-by-side (Green = Total Win Day, Red = Lost Day) and settle daily slips as WIN, LOSS, or PENDING.
           </p>
         </div>
@@ -360,7 +360,7 @@ export function BankrollCalendarLedger({
         <button
           type="button"
           onClick={handleJumpToday}
-          className="rounded-lg border border-cyan-300 bg-white px-3 py-1.5 text-xs font-semibold text-cyan-900 hover:border-cyan-500 hover:bg-cyan-50"
+          className="rounded-lg border border-blue-300/40 bg-[#172B66] px-3 py-1.5 text-xs font-semibold text-white hover:border-green-400 hover:bg-[#1E3A8A]"
         >
           Sync Calendars to Today (EAT)
         </button>
@@ -368,14 +368,14 @@ export function BankrollCalendarLedger({
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
         {/* Left: Compact Dual Comparison Calendars */}
-        <div className="rounded-xl border border-cyan-200 bg-white p-4 shadow-xs xl:col-span-6">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-cyan-100 pb-3 text-xs">
+        <div className="rounded-xl border border-blue-200 bg-white p-4 text-slate-900 shadow-md xl:col-span-6">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-blue-100 pb-3 text-xs">
             <div>
               <span className="font-semibold text-slate-900">Month-over-Month Delta: </span>
               <span
                 className={`font-mono font-bold tabular-nums ${
                   netVariance > 0
-                    ? 'text-emerald-700'
+                    ? 'text-green-700'
                     : netVariance < 0
                       ? 'text-red-700'
                       : 'text-slate-700'
@@ -389,8 +389,8 @@ export function BankrollCalendarLedger({
               </span>
             </div>
 
-            <div className="flex items-center gap-3 text-[11px] font-medium text-slate-600">
-              <span className="text-emerald-700">Green = Win Day</span>
+            <div className="flex items-center gap-3 text-[11px] font-semibold">
+              <span className="text-green-700">Green = Win Day</span>
               <span aria-hidden="true" className="text-slate-300">
                 ·
               </span>
@@ -436,12 +436,12 @@ export function BankrollCalendarLedger({
         </div>
 
         {/* Right: Daily Slip Settlement Ledger */}
-        <div className="rounded-xl border border-cyan-200 bg-white shadow-xs xl:col-span-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-cyan-100 px-5 py-4">
+        <div className="rounded-xl border border-blue-200 bg-white text-slate-900 shadow-md xl:col-span-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-blue-100 px-5 py-4">
             <div>
               <h3 className="font-display text-base font-bold text-slate-900">
                 Daily Settlement Ledger ·{' '}
-                <span className="font-mono text-emerald-700 tabular-nums">
+                <span className="font-mono text-green-700 tabular-nums">
                   {selectedDate}
                 </span>
               </h3>
@@ -454,7 +454,7 @@ export function BankrollCalendarLedger({
               <button
                 type="button"
                 onClick={() => onInitManualDay(selectedDate)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-300 bg-[#F4FBFB] px-3 py-1.5 text-xs font-semibold text-cyan-900 hover:border-cyan-500 hover:bg-cyan-50 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-900 hover:border-blue-400 hover:bg-blue-100 whitespace-nowrap shrink-0"
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Initialize Ledger for {selectedDate}</span>
@@ -473,7 +473,7 @@ export function BankrollCalendarLedger({
               <button
                 type="button"
                 onClick={() => onInitManualDay(selectedDate)}
-                className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-600"
+                className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-green-700 px-4 py-2 text-xs font-semibold text-white hover:bg-green-600"
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Initialize Manual Ledger</span>
@@ -484,7 +484,7 @@ export function BankrollCalendarLedger({
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[580px] border-collapse text-left text-xs">
                   <thead>
-                    <tr className="border-b border-cyan-100 bg-[#F4FBFB] text-[11px] font-semibold text-slate-600">
+                    <tr className="border-b border-blue-100 bg-slate-50 text-[11px] font-semibold text-slate-600">
                       <th scope="col" className="px-4 py-3">
                         Slip # &amp; Tier
                       </th>
@@ -515,7 +515,7 @@ export function BankrollCalendarLedger({
                             : potentialPayout;
 
                       return (
-                        <tr key={slip.id} className="hover:bg-cyan-50/40">
+                        <tr key={slip.id} className="hover:bg-blue-50/40">
                           <td className="px-4 py-2.5 whitespace-nowrap">
                             <span className="font-semibold text-slate-900">
                               {slip.isBonus
@@ -541,7 +541,7 @@ export function BankrollCalendarLedger({
                                   Math.max(0, Number(e.target.value) || 0)
                                 )
                               }
-                              className="w-24 rounded border border-cyan-300 bg-white px-2 py-1 text-right font-mono text-xs text-slate-900 focus:border-cyan-600 focus:outline-none tabular-nums"
+                              className="w-24 rounded border border-blue-200 bg-white px-2 py-1 text-right font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none tabular-nums"
                             />
                           </td>
 
@@ -560,7 +560,7 @@ export function BankrollCalendarLedger({
                                   Math.max(1, Number(e.target.value) || 1)
                                 )
                               }
-                              className="w-20 rounded border border-cyan-300 bg-white px-2 py-1 text-right font-mono text-xs text-slate-900 focus:border-cyan-600 focus:outline-none tabular-nums"
+                              className="w-20 rounded border border-blue-200 bg-white px-2 py-1 text-right font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none tabular-nums"
                             />
                           </td>
 
@@ -568,7 +568,7 @@ export function BankrollCalendarLedger({
                             <span
                               className={
                                 slip.status === 'WIN'
-                                  ? 'font-bold text-emerald-700'
+                                  ? 'font-bold text-green-700'
                                   : slip.status === 'LOSS'
                                     ? 'font-semibold text-red-700'
                                     : 'text-slate-700'
@@ -592,7 +592,7 @@ export function BankrollCalendarLedger({
                                   const active = slip.status === statusOption;
                                   const cls = active
                                     ? statusOption === 'WIN'
-                                      ? 'bg-emerald-600 text-white'
+                                      ? 'bg-green-600 text-white'
                                       : statusOption === 'LOSS'
                                         ? 'bg-red-600 text-white'
                                         : 'bg-amber-400 text-slate-950'
@@ -625,7 +625,7 @@ export function BankrollCalendarLedger({
               </div>
 
               {/* Ledger Footer Calculation Bar */}
-              <div className="grid grid-cols-2 divide-y divide-cyan-100 rounded-b-xl border-t border-cyan-100 bg-[#F4FBFB] sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+              <div className="grid grid-cols-2 divide-y divide-blue-100 rounded-b-xl border-t border-blue-100 bg-slate-50 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
                 <div className="px-4 py-3">
                   <p className="text-[11px] text-slate-500">Daily Staked</p>
                   <p className="mt-0.5 font-mono text-sm font-bold text-slate-900 tabular-nums">
@@ -643,7 +643,7 @@ export function BankrollCalendarLedger({
                   <p
                     className={`mt-0.5 font-mono text-sm font-bold tabular-nums ${
                       daySummary.netProfitLossKES > 0
-                        ? 'text-emerald-700'
+                        ? 'text-green-700'
                         : daySummary.netProfitLossKES < 0
                           ? 'text-red-700'
                           : 'text-slate-700'
@@ -658,7 +658,7 @@ export function BankrollCalendarLedger({
                   <p
                     className={`mt-0.5 font-mono text-sm font-bold tabular-nums ${
                       daySummary.withdrawTonightKES > 0
-                        ? 'text-emerald-700'
+                        ? 'text-green-700'
                         : 'text-slate-700'
                     }`}
                   >
