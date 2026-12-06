@@ -42,17 +42,41 @@ export interface GroundingSource {
 }
 
 export type AiProvider = 'auto' | 'gemini' | 'claude' | 'perplexity';
+export type SearchMode = 'fast' | 'deep';
+export type GeminiModelChoice = 'gemini-3.1-flash-lite' | 'gemini-4-hydrogen';
 
 export interface AiProviderAvailability {
   gemini: boolean;
   claude: boolean;
   perplexity: boolean;
+  runtime?: 'express' | 'netlify';
+  googleSearchEnabled?: boolean;
+}
+
+export interface AiConfigSettings {
+  searchMode: SearchMode;
+  geminiModel: GeminiModelChoice;
+}
+
+export interface AiConnectionTestResult {
+  ok: boolean;
+  provider: string;
+  model?: string;
+  searchMode: SearchMode;
+  googleSearchActive: boolean;
+  latencyMs: number;
+  groundedSourcesCount: number;
+  sampleSources: GroundingSource[];
+  detail: string;
+  error?: string;
 }
 
 export interface DailySharkCard {
   dateEAT: string; // YYYY-MM-DD
   generatedAtEAT: string;
   providerUsed?: string;
+  searchModeUsed?: SearchMode;
+  latencyMs?: number;
   dailyDepositKES: number;
   customTeamsInput: string;
   briefing: SharkBriefing;

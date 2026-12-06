@@ -1,14 +1,37 @@
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 export type AiProvider = 'auto' | 'gemini' | 'claude' | 'perplexity';
+export type SearchMode = 'fast' | 'deep';
+export type GeminiModelChoice = 'gemini-3.1-flash-lite' | 'gemini-4-hydrogen';
 
 export interface GenerateSharkCardInput {
   provider?: AiProvider;
+  searchMode?: SearchMode;
+  geminiModel?: GeminiModelChoice;
   customTeams?: string;
   customMatches?: string;
   favoriteTeams?: string[];
   blacklistedTeams?: Array<{ teamName: string; note?: string }>;
   targetDate?: string;
+}
+
+export interface TestConnectionInput {
+  provider?: AiProvider;
+  searchMode?: SearchMode;
+  geminiModel?: GeminiModelChoice;
+}
+
+export interface TestConnectionResult {
+  ok: boolean;
+  provider: string;
+  model?: string;
+  searchMode: SearchMode;
+  googleSearchActive: boolean;
+  latencyMs: number;
+  groundedSourcesCount: number;
+  sampleSources: Array<{ title: string; uri: string }>;
+  detail: string;
+  error?: string;
 }
 
 export interface AiProviderAvailability {
@@ -17,9 +40,13 @@ export interface AiProviderAvailability {
   perplexity: boolean;
 }
 
+function getGeminiApiKey(): string | undefined {
+  return process.env.GEMINI_API_KEY?.trim() || process.env.API_KEY?.trim() || undefined;
+}
+
 export function getProviderAvailability(): AiProviderAvailability {
   return {
-    gemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
+    gemini: Boolean(getGeminiApiKey()),
     claude: Boolean(process.env.ANTHROPIC_API_KEY?.trim()),
     perplexity: Boolean(process.env.PERPLEXITY_API_KEY?.trim()),
   };
@@ -52,7 +79,7 @@ const sharkCardResponseSchema = {
         slipOfTheDay: {
           type: Type.STRING,
           description:
-            'Concise statement naming the highest-conviction slip today and why its edge is bulletproof.',
+            'Concise note naming the highest-conviction slip today and why its edge holds.',
         },
         earlyKickoffSequencing: {
           type: Type.STRING,
@@ -70,7 +97,7 @@ const sharkCardResponseSchema = {
             required: ['matchOrTeam', 'reason'],
           },
           description:
-            'Teams or fixtures excluded due to injury doubts, fixture congestion, weather, or suspicious odds movement.',
+            'Teams or fixtures excluded due to injury doubts, congestion, weather, or line risk.',
         },
       },
       required: ['slipOfTheDay', 'earlyKickoffSequencing', 'blacklistedTraps'],
@@ -154,105 +181,18 @@ function isSafeHttpUrl(rawUri: string): boolean {
   }
 }
 
-async function runWithGemini(
-  systemInstruction: string,
-  promptContents: string
-): Promise<ProviderResult> {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured.');
-  }
-
-  const ai = new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-
-  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-  const callModel = async (modelName: string) => {
-    const config =
-      modelName === 'gemini-3.1-flash-lite'
-        ? {
-            systemInstruction,
-            tools: [{ googleSearch: {} }],
-            responseMimeType: 'application/json',
-            responseSchema: sharkCardResponseSchema,
-          }
-        : {
-            systemInstruction,
-            tools: [{ googleSearch: {} }],
-            responseMimeType: 'application/json',
-            responseSchema: sharkCardResponseSchema,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          };
-
-    return ai.models.generateContent({
-      model: modelName,
-      contents: promptContents,
-      config,
-    });
-  };
-
-  const isHardQuotaExhausted = (err: unknown): boolean => {
-    const msg = err instanceof Error ? err.message : String(err ?? '');
-    return (
-      msg.includes('exceeded your current quota') ||
-      (msg.includes('RESOURCE_EXHAUSTED') && msg.toLowerCase().includes('billing'))
-    );
-  };
-
-  const isTransientRateLimit = (err: unknown): boolean => {
-    const msg = err instanceof Error ? err.message : String(err ?? '');
-    return (
-      !isHardQuotaExhausted(err) &&
-      (msg.includes('429') ||
-        msg.includes('503') ||
-        msg.toLowerCase().includes('rate limit'))
-    );
-  };
-
-  let response;
-  let lastError: unknown;
-
-  for (const modelName of ['gemini-4-hydrogen', 'gemini-3.1-flash-lite']) {
-    try {
-      response = await callModel(modelName);
-      lastError = undefined;
-      break;
-    } catch (err: unknown) {
-      lastError = err;
-      if (isHardQuotaExhausted(err)) {
-        break;
-      }
-      if (isTransientRateLimit(err)) {
-        await sleep(1000);
-        try {
-          response = await callModel(modelName);
-          lastError = undefined;
-          break;
-        } catch (retryErr: unknown) {
-          lastError = retryErr;
-        }
-      }
-    }
-  }
-
-  if (!response) {
-    throw lastError ?? new Error('Gemini API request failed.');
-  }
-
-  const rawText = (response.text ?? '').trim();
-  if (!rawText) {
-    throw new Error('Empty response received from Gemini search grounding.');
-  }
-
+function collectGroundingSources(
+  response: {
+    candidates?: Array<{
+      groundingMetadata?: {
+        groundingChunks?: Array<{ web?: { uri?: string; title?: string } }>;
+      };
+    }>;
+  },
+  existingSeen?: Set<string>
+): Array<{ title: string; uri: string }> {
   const rawChunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
-  const seenUris = new Set<string>();
+  const seenUris = existingSeen ?? new Set<string>();
   const sources: Array<{ title: string; uri: string }> = [];
   for (const chunk of rawChunks) {
     const uri = chunk.web?.uri;
@@ -262,33 +202,280 @@ async function runWithGemini(
       sources.push({ title: title || uri, uri });
     }
   }
+  return sources;
+}
+
+function createGeminiClient(): GoogleGenAI {
+  const apiKey = getGeminiApiKey();
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is not configured.');
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+function isTransientRateLimit(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return (
+    !msg.includes('exceeded your current quota') &&
+    (msg.includes('429') ||
+      msg.includes('503') ||
+      msg.toLowerCase().includes('rate limit'))
+  );
+}
+
+function isSchemaComboError(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err ?? '')).toLowerCase();
+  return (
+    msg.includes('responsemimetype') ||
+    msg.includes('response_mime_type') ||
+    msg.includes('responseschema') ||
+    msg.includes('structured output') ||
+    (msg.includes('400') && msg.includes('tools'))
+  );
+}
+
+async function generateWithGeminiFallback(
+  ai: GoogleGenAI,
+  modelsOrder: GeminiModelChoice[],
+  systemInstruction: string,
+  promptContents: string,
+  options: { useSearch: boolean; useSchema: boolean }
+) {
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  const callModel = async (modelName: GeminiModelChoice, enforceSchema: boolean) => {
+    const config: Record<string, unknown> = {
+      systemInstruction: enforceSchema
+        ? systemInstruction
+        : `${systemInstruction}\n\nReturn ONLY raw JSON matching { "briefing": {...}, "slips": [...] } without markdown fences.`,
+    };
+    if (options.useSearch) {
+      config.tools = [{ googleSearch: {} }];
+    }
+    if (enforceSchema) {
+      config.responseMimeType = 'application/json';
+      config.responseSchema = sharkCardResponseSchema;
+    }
+    if (modelName === 'gemini-4-hydrogen') {
+      config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+    }
+
+    return ai.models.generateContent({
+      model: modelName,
+      contents: promptContents,
+      config,
+    });
+  };
+
+  let lastError: unknown;
+
+  for (const modelName of modelsOrder) {
+    try {
+      return await callModel(modelName, options.useSchema);
+    } catch (err: unknown) {
+      lastError = err;
+      if (options.useSchema && isSchemaComboError(err)) {
+        try {
+          return await callModel(modelName, false);
+        } catch (fallbackSchemaErr: unknown) {
+          lastError = fallbackSchemaErr;
+        }
+      }
+      if (isTransientRateLimit(err)) {
+        await sleep(500);
+        try {
+          return await callModel(modelName, options.useSchema);
+        } catch (retryErr: unknown) {
+          lastError = retryErr;
+        }
+      }
+      // Continue loop to try the next Gemini model even if this model returned 429/quota
+    }
+  }
+
+  throw lastError ?? new Error('Gemini API request failed.');
+}
+
+async function runFastGoogleSearchGemini(
+  ai: GoogleGenAI,
+  modelsOrder: GeminiModelChoice[],
+  systemInstruction: string,
+  promptContents: string
+): Promise<ProviderResult> {
+  const response = await generateWithGeminiFallback(
+    ai,
+    modelsOrder,
+    systemInstruction,
+    promptContents,
+    { useSearch: true, useSchema: true }
+  );
+
+  const rawText = (response.text ?? '').trim();
+  if (!rawText) {
+    throw new Error('Empty response received from Gemini Google Search grounding.');
+  }
+
+  const sources = collectGroundingSources(response);
 
   return {
     rawJsonText: rawText,
     sources,
-    providerLabel: 'Gemini AI (Google Search)',
+    providerLabel: `Gemini AI · Google Search (${modelsOrder[0]})`,
   };
+}
+
+async function runDeepGoogleSearchGemini(
+  ai: GoogleGenAI,
+  modelsOrder: GeminiModelChoice[],
+  activeDate: string,
+  timeEAT: string,
+  mergedTargets: string[],
+  blacklistNames: string[],
+  systemInstruction: string,
+  promptContents: string
+): Promise<ProviderResult> {
+  const searchModel: GeminiModelChoice = 'gemini-3.1-flash-lite';
+  const focusClause =
+    mergedTargets.length > 0
+      ? `Prioritize checking matches and news for: ${mergedTargets.join(', ')}.`
+      : 'Focus on top European, CAF, South American, and major domestic football fixtures.';
+  const avoidClause =
+    blacklistNames.length > 0
+      ? `Exclude or flag as risky if scheduled: ${blacklistNames.join(', ')}.`
+      : '';
+
+  const probeFixtures = ai.models.generateContent({
+    model: searchModel,
+    contents: `Search Google for real football / soccer matches scheduled on ${activeDate} (UTC+3 East Africa Time, current time ${timeEAT}), plus reliable fixtures over the next 6 days after ${activeDate} for a 7-day accumulator. ${focusClause} ${avoidClause} Return concise bullet points listing Team A vs Team B, exact kickoff time in EAT (UTC+3), home/away form, and current odds consensus.`,
+    config: {
+      tools: [{ googleSearch: {} }],
+    },
+  });
+
+  const probeIntelligence = ai.models.generateContent({
+    model: searchModel,
+    contents: `Search Google for today's (${activeDate}) football injury updates, key player suspensions, lineup rotation risk, weather warnings, and prediction consensus (SignalOdds, Forebet, SemPredict, BetMine, LeagueLane) for major matches and ${mergedTargets.join(', ') || 'top daily favorites'}. Identify heavy favorites to avoid as traps and top high-probability picks (Home/Away Win, Double Chance, Over/Under Goals, Corners, Cards). Return concise verified bullets.`,
+    config: {
+      tools: [{ googleSearch: {} }],
+    },
+  });
+
+  const [fixturesSettled, intelSettled] = await Promise.allSettled([
+    probeFixtures,
+    probeIntelligence,
+  ]);
+
+  const seenUris = new Set<string>();
+  const deepSources: Array<{ title: string; uri: string }> = [];
+  const groundedNotes: string[] = [];
+
+  if (fixturesSettled.status === 'fulfilled') {
+    const txt = (fixturesSettled.value.text ?? '').trim();
+    if (txt) groundedNotes.push(`LIVE FIXTURES & SCHEDULE GROUNDING:\n${txt}`);
+    deepSources.push(...collectGroundingSources(fixturesSettled.value, seenUris));
+  }
+  if (intelSettled.status === 'fulfilled') {
+    const txt = (intelSettled.value.text ?? '').trim();
+    if (txt) groundedNotes.push(`INJURIES, LINEUPS & CONSENSUS GROUNDING:\n${txt}`);
+    deepSources.push(...collectGroundingSources(intelSettled.value, seenUris));
+  }
+
+  // If parallel probes failed completely (e.g. quota on flash-lite), fall back to single-pass grounded call
+  if (groundedNotes.length === 0) {
+    return runFastGoogleSearchGemini(ai, modelsOrder, systemInstruction, promptContents);
+  }
+
+  const synthesisPrompt = `${promptContents}\n\nVERIFIED GOOGLE SEARCH GROUNDING INTELLIGENCE:\n${groundedNotes.join('\n\n')}`;
+
+  const synthesisResponse = await generateWithGeminiFallback(
+    ai,
+    modelsOrder,
+    systemInstruction,
+    synthesisPrompt,
+    { useSearch: false, useSchema: true }
+  );
+
+  const rawText = (synthesisResponse.text ?? '').trim();
+  if (!rawText) {
+    throw new Error('Empty synthesis response received from Gemini.');
+  }
+
+  deepSources.push(...collectGroundingSources(synthesisResponse, seenUris));
+
+  return {
+    rawJsonText: rawText,
+    sources: deepSources,
+    providerLabel: `Gemini AI · Deep Google Search (${modelsOrder[0]})`,
+  };
+}
+
+async function runWithGemini(
+  systemInstruction: string,
+  promptContents: string,
+  options: {
+    searchMode: SearchMode;
+    geminiModel: GeminiModelChoice;
+    activeDate: string;
+    timeEAT: string;
+    mergedTargets: string[];
+    blacklistNames: string[];
+  }
+): Promise<ProviderResult> {
+  const ai = createGeminiClient();
+  const modelsOrder: GeminiModelChoice[] =
+    options.geminiModel === 'gemini-4-hydrogen'
+      ? ['gemini-4-hydrogen', 'gemini-3.1-flash-lite']
+      : ['gemini-3.1-flash-lite', 'gemini-4-hydrogen'];
+
+  if (options.searchMode === 'deep') {
+    return runDeepGoogleSearchGemini(
+      ai,
+      modelsOrder,
+      options.activeDate,
+      options.timeEAT,
+      options.mergedTargets,
+      options.blacklistNames,
+      systemInstruction,
+      promptContents
+    );
+  }
+
+  return runFastGoogleSearchGemini(
+    ai,
+    modelsOrder,
+    systemInstruction,
+    promptContents
+  );
 }
 
 async function runWithPerplexity(
   systemInstruction: string,
-  promptContents: string
+  promptContents: string,
+  searchMode: SearchMode
 ): Promise<ProviderResult> {
   const apiKey = process.env.PERPLEXITY_API_KEY?.trim();
   if (!apiKey) {
     throw new Error('PERPLEXITY_API_KEY is not configured.');
   }
 
-  const jsonContract = `${systemInstruction}\n\nOUTPUT REQUIREMENT: Return ONLY a valid JSON object matching { "briefing": { "slipOfTheDay": string, "earlyKickoffSequencing": string, "blacklistedTraps": [{ "matchOrTeam": string, "reason": string }] }, "slips": [{ "slipNumber": number, "tierName": string, "targetOddsRange": string, "stakeKES": number, "totalSlipOdds": number, "confidenceRating": string, "legs": [{ "date": string, "kickoffEAT": string, "match": string, "primarySelection": string, "saferAlternative": string, "rationale": string }] }] }. Do not include markdown fences or commentary outside JSON.`;
+  const jsonContract = `${systemInstruction}\n\nOUTPUT REQUIREMENT: Return ONLY a valid JSON object matching { "briefing": { "slipOfTheDay": string, "earlyKickoffSequencing": string, "blacklistedTraps": [{ "matchOrTeam": string, "reason": string }] }, "slips": [{ "slipNumber": number, "tierName": string, "targetOddsRange": string, "stakeKES": number, "totalSlipOdds": number, "confidenceRating": string, "legs": [{ "date": string, "kickoffEAT": string, "match": string, "primarySelection": string, "saferAlternative": string, "rationale": string }] }] }. No markdown fences.`;
 
   const res = await fetch('https://api.perplexity.ai/chat/completions', {
     method: 'POST',
+    signal: AbortSignal.timeout(24000),
     headers: {
       Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      model: 'sonar-pro',
+      model: searchMode === 'deep' ? 'sonar-pro' : 'sonar',
       messages: [
         { role: 'system', content: jsonContract },
         { role: 'user', content: promptContents },
@@ -319,20 +506,22 @@ async function runWithPerplexity(
   return {
     rawJsonText: content,
     sources,
-    providerLabel: 'Perplexity AI (Sonar Pro)',
+    providerLabel:
+      searchMode === 'deep' ? 'Perplexity AI (Sonar Pro)' : 'Perplexity AI (Sonar Fast)',
   };
 }
 
 async function runWithClaude(
   systemInstruction: string,
-  promptContents: string
+  promptContents: string,
+  searchMode: SearchMode
 ): Promise<ProviderResult> {
   const apiKey = process.env.ANTHROPIC_API_KEY?.trim();
   if (!apiKey) {
     throw new Error('ANTHROPIC_API_KEY is not configured.');
   }
 
-  const jsonContract = `${systemInstruction}\n\nOUTPUT REQUIREMENT: Return ONLY a valid JSON object matching { "briefing": { "slipOfTheDay": string, "earlyKickoffSequencing": string, "blacklistedTraps": [{ "matchOrTeam": string, "reason": string }] }, "slips": [{ "slipNumber": number, "tierName": string, "targetOddsRange": string, "stakeKES": number, "totalSlipOdds": number, "confidenceRating": string, "legs": [{ "date": string, "kickoffEAT": string, "match": string, "primarySelection": string, "saferAlternative": string, "rationale": string }] }] }. Do not include markdown fences or commentary outside JSON.`;
+  const jsonContract = `${systemInstruction}\n\nOUTPUT REQUIREMENT: Return ONLY a valid JSON object matching { "briefing": { "slipOfTheDay": string, "earlyKickoffSequencing": string, "blacklistedTraps": [{ "matchOrTeam": string, "reason": string }] }, "slips": [{ "slipNumber": number, "tierName": string, "targetOddsRange": string, "stakeKES": number, "totalSlipOdds": number, "confidenceRating": string, "legs": [{ "date": string, "kickoffEAT": string, "match": string, "primarySelection": string, "saferAlternative": string, "rationale": string }] }] }. No markdown fences.`;
 
   const callAnthropic = async (useWebSearch: boolean) => {
     const body: Record<string, unknown> = {
@@ -346,13 +535,14 @@ async function runWithClaude(
         {
           type: 'web_search_20250305',
           name: 'web_search',
-          max_uses: 5,
+          max_uses: searchMode === 'deep' ? 5 : 2,
         },
       ];
     }
 
     return fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
+      signal: AbortSignal.timeout(25000),
       headers: {
         'x-api-key': apiKey,
         'anthropic-version': '2023-06-01',
@@ -364,7 +554,6 @@ async function runWithClaude(
 
   let res = await callAnthropic(true);
   if (res.status === 400) {
-    // Fallback if web_search tool beta is unavailable on account tier
     res = await callAnthropic(false);
   }
 
@@ -405,13 +594,191 @@ async function runWithClaude(
   return {
     rawJsonText: combined,
     sources,
-    providerLabel: 'Claude AI',
+    providerLabel: 'Claude AI (Web Search)',
   };
 }
 
+export async function testAiProviderConnection(
+  input: TestConnectionInput = {}
+): Promise<TestConnectionResult> {
+  const startedAt = Date.now();
+  const provider = input.provider ?? 'auto';
+  const searchMode: SearchMode = input.searchMode === 'deep' ? 'deep' : 'fast';
+  const geminiModel: GeminiModelChoice =
+    input.geminiModel === 'gemini-4-hydrogen'
+      ? 'gemini-4-hydrogen'
+      : 'gemini-3.1-flash-lite';
+
+  const availability = getProviderAvailability();
+  let targetProvider: Exclude<AiProvider, 'auto'> = 'gemini';
+
+  if (provider === 'auto') {
+    if (availability.gemini) targetProvider = 'gemini';
+    else if (availability.perplexity) targetProvider = 'perplexity';
+    else if (availability.claude) targetProvider = 'claude';
+    else targetProvider = 'gemini';
+  } else {
+    targetProvider = provider;
+  }
+
+  try {
+    if (targetProvider === 'gemini') {
+      const ai = createGeminiClient();
+      const modelsOrder: GeminiModelChoice[] =
+        geminiModel === 'gemini-4-hydrogen'
+          ? ['gemini-4-hydrogen', 'gemini-3.1-flash-lite']
+          : ['gemini-3.1-flash-lite', 'gemini-4-hydrogen'];
+
+      let usedModel: GeminiModelChoice = modelsOrder[0];
+      let response;
+      let lastErr: unknown;
+
+      for (const m of modelsOrder) {
+        try {
+          usedModel = m;
+          response = await ai.models.generateContent({
+            model: m,
+            contents:
+              'Search Google for today’s top European football headline or fixture date and reply in one concise sentence.',
+            config: {
+              tools: [{ googleSearch: {} }],
+            },
+          });
+          lastErr = undefined;
+          break;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+
+      if (!response) {
+        throw lastErr ?? new Error('Gemini connection probe failed.');
+      }
+
+      const sources = collectGroundingSources(response);
+      return {
+        ok: true,
+        provider: 'Gemini AI',
+        model: usedModel,
+        searchMode,
+        googleSearchActive: true,
+        latencyMs: Date.now() - startedAt,
+        groundedSourcesCount: sources.length,
+        sampleSources: sources.slice(0, 4),
+        detail: (response.text ?? 'Connected to Gemini with Google Search').trim(),
+      };
+    }
+
+    if (targetProvider === 'perplexity') {
+      const apiKey = process.env.PERPLEXITY_API_KEY?.trim();
+      if (!apiKey) {
+        throw new Error('PERPLEXITY_API_KEY is not configured on the server.');
+      }
+      const res = await fetch('https://api.perplexity.ai/chat/completions', {
+        method: 'POST',
+        signal: AbortSignal.timeout(15000),
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: searchMode === 'deep' ? 'sonar-pro' : 'sonar',
+          messages: [
+            {
+              role: 'user',
+              content: 'Confirm live football search status in one short sentence.',
+            },
+          ],
+          max_tokens: 80,
+        }),
+      });
+      if (!res.ok) {
+        const errText = await res.text();
+        throw new Error(`Perplexity API (${res.status}): ${errText}`);
+      }
+      const data = (await res.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+        citations?: string[];
+      };
+      const sources = (data.citations ?? [])
+        .filter((u) => isSafeHttpUrl(u))
+        .map((uri) => ({ title: uri, uri }));
+      return {
+        ok: true,
+        provider: 'Perplexity AI',
+        model: searchMode === 'deep' ? 'sonar-pro' : 'sonar',
+        searchMode,
+        googleSearchActive: false,
+        latencyMs: Date.now() - startedAt,
+        groundedSourcesCount: sources.length,
+        sampleSources: sources.slice(0, 4),
+        detail: (data.choices?.[0]?.message?.content ?? 'Connected to Perplexity AI').trim(),
+      };
+    }
+
+    const claudeKey = process.env.ANTHROPIC_API_KEY?.trim();
+    if (!claudeKey) {
+      throw new Error('ANTHROPIC_API_KEY is not configured on the server.');
+    }
+    const res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      signal: AbortSignal.timeout(15000),
+      headers: {
+        'x-api-key': claudeKey,
+        'anthropic-version': '2023-06-01',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: 'claude-sonnet-4-20250514',
+        max_tokens: 80,
+        messages: [
+          {
+            role: 'user',
+            content: 'Confirm Claude API readiness in one short sentence.',
+          },
+        ],
+      }),
+    });
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`Claude API (${res.status}): ${errText}`);
+    }
+    const data = (await res.json()) as {
+      content?: Array<{ type?: string; text?: string }>;
+    };
+    return {
+      ok: true,
+      provider: 'Claude AI',
+      model: 'claude-sonnet-4-20250514',
+      searchMode,
+      googleSearchActive: false,
+      latencyMs: Date.now() - startedAt,
+      groundedSourcesCount: 0,
+      sampleSources: [],
+      detail: (data.content?.[0]?.text ?? 'Connected to Claude AI').trim(),
+    };
+  } catch (err: unknown) {
+    const mapped = mapSharkErrorResponse(err);
+    return {
+      ok: false,
+      provider: targetProvider,
+      searchMode,
+      googleSearchActive: targetProvider === 'gemini',
+      latencyMs: Date.now() - startedAt,
+      groundedSourcesCount: 0,
+      sampleSources: [],
+      detail: 'Connection check failed.',
+      error: mapped.error,
+    };
+  }
+}
+
 export async function generateSharkCardPayload(input: GenerateSharkCardInput) {
+  const startedAt = Date.now();
   const {
     provider = 'auto',
+    searchMode = 'fast',
+    geminiModel = 'gemini-3.1-flash-lite',
     customTeams,
     customMatches,
     favoriteTeams,
@@ -469,53 +836,49 @@ export async function generateSharkCardPayload(input: GenerateSharkCardInput) {
 
   const favoritesSection =
     safeFavorites.length > 0
-      ? `Saved Favorite Teams (scan today's ${activeDate} global schedule via live web search to check which of these clubs play today, and prioritize valid matches): ${safeFavorites.join(', ')}`
-      : 'Saved Favorite Teams: None saved.';
+      ? `Saved Favorite Teams (check if playing on ${activeDate} and prioritize): ${safeFavorites.join(', ')}`
+      : 'Saved Favorite Teams: None.';
 
   const customSection =
     safeCustomTokens.length > 0
-      ? `Today's Custom Matches Entered by Charles (merge with playing Saved Favorites and prioritize): ${safeCustomTokens.join(', ')}`
-      : `Today's Custom Matches: None manually entered.`;
+      ? `Today's Custom Matches (merge & prioritize): ${safeCustomTokens.join(', ')}`
+      : `Today's Custom Matches: None.`;
 
   const blacklistSection =
     blacklistEntries.length > 0
-      ? `PERSONAL RED-FLAG BLACKLIST (HARD-BLOCK RULE — ABSOLUTELY FORBIDDEN FROM ALL SLIPS):\n${blacklistEntries
+      ? `RED-FLAG BLACKLIST (HARD-BLOCK — NEVER INCLUDE IN SLIPS 1–6):\n${blacklistEntries
           .map((b) => `- ${b.teamName}${b.note ? ` (${b.note})` : ''}`)
-          .join('\n')}\nYou MUST NEVER include any match involving these blacklisted teams in Slips 1–6. If any of them play today, list them under briefing.blacklistedTraps with "Red-Flag Blacklist Hard-Block".`
-      : 'Personal Red-Flag Blacklist: None currently listed.';
+          .join('\n')}`
+      : 'Red-Flag Blacklist: None.';
 
   const priorityInstruction =
     mergedTargets.length > 0
-      ? `${favoritesSection}\n${customSection}\n\nPRIORITY RULE: Merge all Saved Favorite Teams playing on ${activeDate} with Today's Custom Matches and prioritize those teams when building the 5 daily slips (if they pass the Zero-Doubt Bulletproof Mandate). Fill remaining slip slots with the safest verified global fixtures on ${activeDate}.`
-      : `${favoritesSection}\n${customSection}\n\nAUTONOMOUS GLOBAL SCAN: Perform a full global scan for real football fixtures scheduled on ${activeDate} (and the 7-day window starting ${activeDate} for Bonus Slip 6) across reliable leagues worldwide.`;
+      ? `${favoritesSection}\n${customSection}\nMerge valid playing favorites with custom matches across Slips 1–5 and fill remaining slots with safest verified global matches on ${activeDate}.`
+      : `${favoritesSection}\n${customSection}\nScan global football schedules for verified matches on ${activeDate} (plus ${activeDate} + 6 days for Bonus Slip 6).`;
 
   // Background odds & market calibration quietly matches Helabet lines while keeping output clean
-  const systemInstruction = `You are the Chief Quantitative Football Syndicator for Charles's 10,000 KES daily portfolio, operating strictly in East Africa Time (EAT, UTC+3). Silently calibrate all market selections and total slip odds to match current Helabet sportsbook lines and market structures in the background, without printing any sportsbook brand name in the output text.
+  const systemInstruction = `You are the Chief Football Quantitative Syndicator for Charles's 10,000 KES daily portfolio in East Africa Time (EAT, UTC+3). Silently calibrate all market types and slip total odds to match live Helabet sportsbook lines in the background without printing any sportsbook brand name in your output.
 
-ZERO-DOUBT BULLETPROOF MANDATE:
-1. Perform live web search verification for real matches occurring on ${activeDate} (in EAT, UTC+3) and for Bonus Slip 6 across the next 7 days (${activeDate} + 6 days).
-2. Cross-check predictive consensus and team intelligence across SignalOdds, Forebet, SemPredict, BetMine, LeagueLane, injury/suspension lists, fixture congestion (European/cup travel), weather/pitch reports, home fortress stats, and match-fixing or suspicious odds movement blacklists.
-3. Ruthlessly EXCLUDE any match or team with meaningful doubt of losing, tactical rotation, missing key spine players, or suspicious line drift, and report the excluded traps in briefing.blacklistedTraps.
-4. ENFORCE PERSONAL RED-FLAG BLACKLIST: Never place any Red-Flag Blacklisted team into any slip leg under any circumstance.
+MANDATORY RULES:
+1. Verify real fixtures on ${activeDate} (EAT, UTC+3) and next 7 days (${activeDate} + 6d) for Bonus Slip 6 via web search. Cross-check SignalOdds, Forebet, SemPredict, BetMine, LeagueLane, injuries, fatigue, and weather. Exclude traps in briefing.blacklistedTraps.
+2. NEVER include any Red-Flag Blacklisted team in Slips 1–6.
+3. Return EXACTLY 6 slips (1..6):
+   - Slip 1 "The Anchor" | stakeKES: 4500 | targetOddsRange: "1.90–2.10" | 1–2 legs
+   - Slip 2 "Profit Trigger" | stakeKES: 2500 | targetOddsRange: "2.20–2.50" | 2 legs
+   - Slip 3 "Margin Builder" | stakeKES: 1500 | targetOddsRange: "~3.00" | 2–3 legs
+   - Slip 4 "Prop Shield" | stakeKES: 1000 | targetOddsRange: "3.00–3.50" | 2–3 prop legs (Goals, Corners, Cards, Shots, Double Chance + Goals)
+   - Slip 5 "Daily Kicker" | stakeKES: 500 | targetOddsRange: "~5.00" | 3–4 legs
+   - Slip 6 "7-Day Weekly Longshot" | stakeKES: 0 | targetOddsRange: "7.00–15.00" | 4–6 multi-day legs
+4. Field rules:
+   - "match": ONLY "Team A vs Team B" (no league/country names).
+   - "primarySelection": Market selection only (no individual leg odds, no sportsbook name).
+   - "saferAlternative": Safer defensive market fallback.
+   - "kickoffEAT": "HH:MM EAT" (24h UTC+3).
+   - "date": "YYYY-MM-DD" in EAT.
+   - "confidenceRating": e.g. "95% · Lock", "90% · High", "86% · Solid".
+   - "rationale": Strictly 2 crisp quantitative sentences.`;
 
-PORTFOLIO ARCHITECTURE (RETURN EXACTLY 6 SLIPS IN ORDER 1 TO 6):
-- Slip 1: "The Anchor" | stakeKES: 4500 | targetOddsRange: "1.90–2.10" | totalSlipOdds between 1.90 and 2.10 | 1–2 highest-conviction fortress legs.
-- Slip 2: "Profit Trigger" | stakeKES: 2500 | targetOddsRange: "2.20–2.50" | totalSlipOdds between 2.20 and 2.50 | 2 disciplined legs.
-- Slip 3: "Margin Builder" | stakeKES: 1500 | targetOddsRange: "~3.00" | totalSlipOdds around 2.85 to 3.20 | 2–3 high-value legs.
-- Slip 4: "Prop Shield" | stakeKES: 1000 | targetOddsRange: "3.00–3.50" | totalSlipOdds between 3.00 and 3.50 | 2–3 low-variance prop markets (Team Goals, Corners, Cards, Shots on Target, Double Chance + Goals).
-- Slip 5: "Daily Kicker" | stakeKES: 500 | targetOddsRange: "~5.00" | totalSlipOdds around 4.70 to 5.40 | 3–4 sharp multi-leg edges.
-- Slip 6: "7-Day Weekly Longshot" | stakeKES: 0 | targetOddsRange: "7.00–15.00" | totalSlipOdds between 7.00 and 15.00 | 4–6 multi-day high-conviction legs spanning ${activeDate} through the next 6 days.
-
-STRICT FIELD FORMATTING RULES:
-- "match": ONLY "Team A vs Team B" — NEVER include league names, country names, or competition prefixes.
-- "primarySelection": ONLY the market selection (e.g., "Arsenal Win & Over 1.5 Goals", "Over 8.5 Total Corners", "1X & Under 3.5 Goals") calibrated to Helabet markets — NEVER include individual leg odds inside primarySelection or saferAlternative, and never mention sportsbook names.
-- "saferAlternative": Best lower-variance defensive fallback for that match.
-- "kickoffEAT": Exact kick-off formatted as "HH:MM EAT" (24-hour UTC+3).
-- "date": "YYYY-MM-DD" in EAT.
-- "confidenceRating": Concise string such as "95% · Lock", "91% · High", "87% · Solid", "80% · Value".
-- "rationale": Strictly 2 crisp, quantitative sentences citing concrete form, injuries, home fortress numbers, or model consensus (SignalOdds/Forebet/SemPredict/BetMine/LeagueLane).`;
-
-  const promptContents = `Target Date (EAT / UTC+3): ${activeDate}\nCurrent Time: ${timeEAT}\n\n${priorityInstruction}\n\n${blacklistSection}\n\nReturn the complete 6-slip Shark Card JSON matching the schema.`;
+  const promptContents = `Target Date (EAT): ${activeDate} | Current EAT: ${timeEAT}\n${priorityInstruction}\n${blacklistSection}\nReturn the 6-slip Shark Card JSON.`;
 
   const availability = getProviderAvailability();
   let providerSequence: Array<Exclude<AiProvider, 'auto'>> = [];
@@ -541,11 +904,26 @@ STRICT FIELD FORMATTING RULES:
   for (const target of providerSequence) {
     try {
       if (target === 'gemini') {
-        providerResult = await runWithGemini(systemInstruction, promptContents);
+        providerResult = await runWithGemini(systemInstruction, promptContents, {
+          searchMode,
+          geminiModel,
+          activeDate,
+          timeEAT,
+          mergedTargets,
+          blacklistNames: blacklistEntries.map((b) => b.teamName),
+        });
       } else if (target === 'perplexity') {
-        providerResult = await runWithPerplexity(systemInstruction, promptContents);
+        providerResult = await runWithPerplexity(
+          systemInstruction,
+          promptContents,
+          searchMode
+        );
       } else if (target === 'claude') {
-        providerResult = await runWithClaude(systemInstruction, promptContents);
+        providerResult = await runWithClaude(
+          systemInstruction,
+          promptContents,
+          searchMode
+        );
       }
       if (providerResult) break;
     } catch (err: unknown) {
@@ -622,6 +1000,8 @@ STRICT FIELD FORMATTING RULES:
     dateEAT: activeDate,
     generatedAtEAT: `${dateEAT} ${timeEAT}`,
     providerUsed: providerResult.providerLabel,
+    searchModeUsed: searchMode,
+    latencyMs: Date.now() - startedAt,
     dailyDepositKES: 10000,
     customTeamsInput: mergedTargets.join(', '),
     blockedTeamsNotice: blockedDuringPostFilter,
@@ -647,7 +1027,7 @@ export function mapSharkErrorResponse(err: unknown): {
   ) {
     return {
       status: 400,
-      error: `${rawMsg} Add the API key in Settings > Secrets (or switch to another configured AI provider).`,
+      error: `${rawMsg} Add the API key in Settings > Secrets (or switch to another configured AI provider in the IT & AI Panel).`,
     };
   }
 
@@ -659,7 +1039,7 @@ export function mapSharkErrorResponse(err: unknown): {
     return {
       status: 429,
       error:
-        'AI API quota exceeded (429 RESOURCE_EXHAUSTED). Please select a billing-enabled key in Settings > Secrets, or configure ANTHROPIC_API_KEY / PERPLEXITY_API_KEY to use Claude AI or Perplexity AI.',
+        'AI API quota exceeded (429 RESOURCE_EXHAUSTED). Please select a billing-enabled key in Settings > Secrets, or configure ANTHROPIC_API_KEY / PERPLEXITY_API_KEY in Settings > Secrets and check status in the IT & AI Panel.',
     };
   }
 
@@ -673,6 +1053,17 @@ export function mapSharkErrorResponse(err: unknown): {
       status: 403,
       error:
         'AI API key permission denied or invalid. Please check your API keys in Settings > Secrets.',
+    };
+  }
+
+  if (
+    rawMsg.toLowerCase().includes('timeout') ||
+    rawMsg.toLowerCase().includes('aborted')
+  ) {
+    return {
+      status: 504,
+      error:
+        'AI request timed out. Switch to Fast Flash Search mode in the IT & AI Panel and try again.',
     };
   }
 

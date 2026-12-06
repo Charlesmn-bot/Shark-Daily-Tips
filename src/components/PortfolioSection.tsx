@@ -118,13 +118,13 @@ export function PortfolioSection({
   }
 
   return (
-    <section id="portfolio" aria-label="5-Slip Portfolio" className="mt-8">
+    <section id="portfolio" aria-label="5-Slip Portfolio" className="mt-8 pb-12">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h2 className="font-display text-xl font-bold tracking-tight text-white">
+          <h2 className="font-display text-xl font-bold tracking-tight text-slate-900">
             5-Slip + Weekly Longshot Portfolio
           </h2>
-          <p className="mt-0.5 text-xs text-teal-100/80">
+          <p className="mt-0.5 text-xs text-slate-600">
             Click any leg row to expand its 2-sentence forensic Shark Rationale. Match titles exclude leagues; selections exclude individual leg odds.
           </p>
         </div>
@@ -132,7 +132,7 @@ export function PortfolioSection({
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="relative">
             <Search
-              className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-teal-200/60"
+              className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
               aria-hidden="true"
             />
             <input
@@ -140,7 +140,7 @@ export function PortfolioSection({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Filter team or market…"
-              className="w-52 rounded-lg border border-[#1A8499] bg-[#05303A] py-1.5 pl-8 pr-3 text-xs text-white placeholder:text-teal-200/45 focus:border-teal-300 focus:outline-none"
+              className="w-52 rounded-lg border border-cyan-300 bg-white py-1.5 pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-cyan-600 focus:outline-none"
             />
           </div>
 
@@ -148,7 +148,7 @@ export function PortfolioSection({
             type="button"
             onClick={toggleAllExpanded}
             disabled={visibleRows.length === 0}
-            className="rounded-lg border border-[#1A8499] bg-[#094B59] px-3 py-1.5 text-xs font-medium text-teal-50 transition-colors hover:border-teal-300 hover:bg-[#0D5D6E] disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap shrink-0"
+            className="rounded-lg border border-cyan-300 bg-white px-3 py-1.5 text-xs font-semibold text-cyan-900 transition-colors hover:border-cyan-500 hover:bg-cyan-50 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap shrink-0"
           >
             {allExpanded ? 'Collapse All Rationales' : 'Expand All Rationales'}
           </button>
@@ -157,7 +157,7 @@ export function PortfolioSection({
             type="button"
             onClick={onExportCsv}
             disabled={!activeCard || visibleRows.length === 0}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#1A8499] bg-[#094B59] px-3 py-1.5 text-xs font-medium text-emerald-300 transition-colors hover:border-emerald-300 hover:bg-[#0D5D6E] disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-600 bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap shrink-0"
           >
             <Download className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Export to Excel (.CSV)</span>
@@ -169,17 +169,17 @@ export function PortfolioSection({
       <div
         role="tablist"
         aria-label="Slip tier filter"
-        className="mt-4 flex items-center gap-1.5 overflow-x-auto rounded-xl border border-[#136E80] bg-[#05303A] p-1.5"
+        className="mt-4 flex items-center gap-1.5 overflow-x-auto rounded-xl border border-cyan-200 bg-white p-1.5 shadow-xs"
       >
         <button
           type="button"
           role="tab"
           aria-selected={activeTab === 'ALL'}
           onClick={() => setActiveTab('ALL')}
-          className={`rounded-lg px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+          className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
             activeTab === 'ALL'
-              ? 'bg-[#0E6476] text-white'
-              : 'text-teal-100/75 hover:bg-[#094B59] hover:text-white'
+              ? 'bg-cyan-700 text-white'
+              : 'text-slate-700 hover:bg-cyan-50 hover:text-slate-950'
           }`}
         >
           All Slips
@@ -194,10 +194,10 @@ export function PortfolioSection({
               role="tab"
               aria-selected={isSelected}
               onClick={() => setActiveTab(tier.slipNumber)}
-              className={`rounded-lg px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 isSelected
-                  ? 'bg-[#0E6476] text-emerald-300'
-                  : 'text-teal-100/75 hover:bg-[#094B59] hover:text-white'
+                  ? 'bg-emerald-700 text-white'
+                  : 'text-slate-700 hover:bg-cyan-50 hover:text-slate-950'
               }`}
             >
               {tier.tabLabel}
@@ -208,52 +208,52 @@ export function PortfolioSection({
 
       {/* Selected Slip Quick Summary Strip */}
       {activeSlipSummary && (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#136E80] bg-[#094B59] px-4 py-3 text-xs">
-          <div className="flex flex-wrap items-center gap-4 text-teal-100">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-cyan-200 bg-white px-4 py-3 text-xs shadow-xs">
+          <div className="flex flex-wrap items-center gap-4 text-slate-700">
             <span>
-              <strong className="font-semibold text-white">
+              <strong className="font-bold text-slate-900">
                 Slip {activeSlipSummary.slipNumber}: {activeSlipSummary.tierName}
               </strong>
             </span>
-            <span aria-hidden="true" className="text-teal-400/50">
+            <span aria-hidden="true" className="text-slate-300">
               ·
             </span>
             <span>
               Stake:{' '}
-              <strong className="font-mono text-white tabular-nums">
+              <strong className="font-mono text-slate-900 tabular-nums">
                 {formatKES(activeSlipSummary.stakeKES)}
               </strong>
             </span>
-            <span aria-hidden="true" className="text-teal-400/50">
+            <span aria-hidden="true" className="text-slate-300">
               ·
             </span>
             <span>
               Total Odds:{' '}
-              <strong className="font-mono text-emerald-300 tabular-nums">
+              <strong className="font-mono text-emerald-700 tabular-nums">
                 {activeSlipSummary.totalSlipOdds.toFixed(2)}
               </strong>
             </span>
-            <span aria-hidden="true" className="text-teal-400/50">
+            <span aria-hidden="true" className="text-slate-300">
               ·
             </span>
             <span>
               Potential Payout:{' '}
-              <strong className="font-mono text-white tabular-nums">
+              <strong className="font-mono text-slate-900 tabular-nums">
                 {formatKES(activeSlipSummary.stakeKES * activeSlipSummary.totalSlipOdds)}
               </strong>
             </span>
           </div>
 
-          <div className="flex items-center gap-1 rounded-lg bg-[#05303A] p-1">
+          <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
             {(['WIN', 'LOSS', 'PENDING'] as SlipStatus[]).map((statusOption) => {
               const active = activeSlipSummary.status === statusOption;
               const style = active
                 ? statusOption === 'WIN'
-                  ? 'bg-emerald-500 text-[#042C35]'
+                  ? 'bg-emerald-600 text-white'
                   : statusOption === 'LOSS'
-                    ? 'bg-red-500 text-white'
-                    : 'bg-amber-400 text-[#042C35]'
-                : 'text-teal-100/75 hover:text-white';
+                    ? 'bg-red-600 text-white'
+                    : 'bg-amber-400 text-slate-950'
+                : 'text-slate-600 hover:text-slate-900';
               return (
                 <button
                   key={statusOption}
@@ -270,10 +270,10 @@ export function PortfolioSection({
       )}
 
       {/* Portfolio Table / Loading / Empty States */}
-      <div className="mt-3 overflow-hidden rounded-xl border border-[#136E80] bg-[#094B59]">
+      <div className="mt-3 overflow-hidden rounded-xl border border-cyan-200 bg-white shadow-xs">
         {isGenerating ? (
           <div
-            className="divide-y divide-[#136E80]"
+            className="divide-y divide-cyan-100"
             aria-busy="true"
             aria-label="Loading generated slips"
           >
@@ -282,40 +282,40 @@ export function PortfolioSection({
                 key={idx}
                 className="flex h-11 items-center justify-between gap-4 px-4 animate-pulse"
               >
-                <div className="h-3 w-20 rounded bg-[#0E6476]" />
-                <div className="h-3 w-32 rounded bg-[#0E6476]" />
-                <div className="h-3 w-44 rounded bg-[#0E6476]" />
-                <div className="h-3 w-40 rounded bg-[#0E6476]" />
-                <div className="h-3 w-20 rounded bg-[#0E6476]" />
+                <div className="h-3 w-20 rounded bg-cyan-100" />
+                <div className="h-3 w-32 rounded bg-cyan-100" />
+                <div className="h-3 w-44 rounded bg-emerald-100" />
+                <div className="h-3 w-40 rounded bg-slate-100" />
+                <div className="h-3 w-20 rounded bg-slate-100" />
               </div>
             ))}
           </div>
         ) : !activeCard || activeCard.slips.every((s) => s.legs.length === 0) ? (
           <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
-            <p className="font-display text-base font-semibold text-white">
+            <p className="font-display text-base font-bold text-slate-900">
               No Shark Card generated for {selectedDate} yet
             </p>
-            <p className="mt-1.5 max-w-md text-xs leading-relaxed text-teal-100/80">
+            <p className="mt-1.5 max-w-md text-xs leading-relaxed text-slate-600">
               Saved favorites and custom teams are ready locally. Run an AI scan when online to populate all 5 daily slips plus Bonus Slip 6.
             </p>
             <button
               type="button"
               onClick={onGenerate}
-              className="mt-4 inline-flex items-center gap-2 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-[#042C35] transition-colors hover:bg-emerald-400 whitespace-nowrap shrink-0"
+              className="mt-4 inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-600 whitespace-nowrap shrink-0"
             >
               <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Run Forensic AI Scan</span>
             </button>
           </div>
         ) : visibleRows.length === 0 ? (
-          <div className="px-6 py-10 text-center text-sm text-teal-100/80">
+          <div className="px-6 py-10 text-center text-sm text-slate-600">
             No legs match the current filter. Clear your search or switch to All Slips.
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[1040px] border-collapse text-left text-xs">
               <thead>
-                <tr className="border-b border-[#136E80] bg-[#05303A] text-[11px] font-semibold text-teal-100/85">
+                <tr className="border-b border-cyan-100 bg-[#F4FBFB] text-[11px] font-semibold text-slate-600">
                   <th scope="col" className="w-8 px-3 py-3">
                     <span className="sr-only">Expand</span>
                   </th>
@@ -345,16 +345,16 @@ export function PortfolioSection({
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#136E80]">
+              <tbody className="divide-y divide-slate-100">
                 {visibleRows.map((row) => {
                   const isOpen = Boolean(expandedLegIds[row.legId]);
                   return (
                     <Fragment key={row.legId}>
                       <tr
                         onClick={() => toggleLeg(row.legId)}
-                        className="cursor-pointer transition-colors hover:bg-[#0D5D6E]"
+                        className="cursor-pointer transition-colors hover:bg-cyan-50/40"
                       >
-                        <td className="px-3 py-2.5 text-teal-200">
+                        <td className="px-3 py-2.5 text-slate-500">
                           <button
                             type="button"
                             aria-expanded={isOpen}
@@ -363,7 +363,7 @@ export function PortfolioSection({
                               e.stopPropagation();
                               toggleLeg(row.legId);
                             }}
-                            className="flex h-6 w-6 items-center justify-center rounded hover:bg-[#136E80] hover:text-white"
+                            className="flex h-6 w-6 items-center justify-center rounded hover:bg-cyan-100 hover:text-slate-900"
                           >
                             {isOpen ? (
                               <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
@@ -372,52 +372,52 @@ export function PortfolioSection({
                             )}
                           </button>
                         </td>
-                        <td className="px-3 py-2.5 font-mono text-teal-100 tabular-nums whitespace-nowrap">
+                        <td className="px-3 py-2.5 font-mono text-slate-600 tabular-nums whitespace-nowrap">
                           {row.date}
                         </td>
                         <td className="px-3 py-2.5 whitespace-nowrap">
-                          <span className="font-semibold text-white">
+                          <span className="font-semibold text-slate-900">
                             {row.isBonus
                               ? `Bonus Slip ${row.slipNumber}`
                               : `Slip ${row.slipNumber}`}
                           </span>
-                          <span className="text-teal-300/60"> · </span>
-                          <span className="text-teal-100">{row.tierName}</span>
+                          <span className="text-slate-400"> · </span>
+                          <span className="text-slate-700">{row.tierName}</span>
                           {row.status !== 'PENDING' && (
                             <span
-                              className={`ml-2 font-mono text-[11px] font-semibold ${
-                                row.status === 'WIN' ? 'text-emerald-300' : 'text-red-300'
+                              className={`ml-2 font-mono text-[11px] font-bold ${
+                                row.status === 'WIN' ? 'text-emerald-700' : 'text-red-700'
                               }`}
                             >
                               [{row.status}]
                             </span>
                           )}
                         </td>
-                        <td className="px-3 py-2.5 font-mono text-teal-100 tabular-nums whitespace-nowrap">
+                        <td className="px-3 py-2.5 font-mono text-slate-600 tabular-nums whitespace-nowrap">
                           {row.kickoffEAT}
                         </td>
-                        <td className="px-3 py-2.5 font-semibold text-white">
+                        <td className="px-3 py-2.5 font-bold text-slate-900">
                           {row.match}
                         </td>
-                        <td className="px-3 py-2.5 font-medium text-emerald-300">
+                        <td className="px-3 py-2.5 font-semibold text-emerald-700">
                           {row.primarySelection}
                         </td>
-                        <td className="px-3 py-2.5 text-teal-100">
+                        <td className="px-3 py-2.5 text-slate-700">
                           {row.saferAlternative}
                         </td>
-                        <td className="px-3 py-2.5 text-right font-mono font-semibold text-white tabular-nums whitespace-nowrap">
+                        <td className="px-3 py-2.5 text-right font-mono font-bold text-slate-900 tabular-nums whitespace-nowrap">
                           {row.totalSlipOdds.toFixed(2)}
                         </td>
-                        <td className="px-3 py-2.5 text-right font-mono text-teal-100 tabular-nums whitespace-nowrap">
+                        <td className="px-3 py-2.5 text-right font-mono text-slate-700 tabular-nums whitespace-nowrap">
                           {row.confidenceRating}
                         </td>
                       </tr>
 
                       {isOpen && (
-                        <tr className="bg-[#05303A]">
+                        <tr className="bg-[#F4FBFB]">
                           <td colSpan={9} className="px-11 py-3">
-                            <p className="text-xs leading-relaxed text-teal-50">
-                              <strong className="font-semibold text-white">
+                            <p className="text-xs leading-relaxed text-slate-700">
+                              <strong className="font-bold text-slate-900">
                                 Shark Rationale:{' '}
                               </strong>
                               {row.rationale}

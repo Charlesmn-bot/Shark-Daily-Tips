@@ -9,9 +9,9 @@
 @layer base {
   html {
     font-family: var(--font-sans);
-    background-color: #063b47;
-    color: #f0fdfa;
-    color-scheme: dark;
+    background-color: #e8f8f9;
+    color: #0f172a;
+    color-scheme: light;
   }
 
   h1, h2, h3, .font-display {
@@ -23,21 +23,21 @@
   }
 }
 
-/* Turquoise scrollbar for dense data tables */
+/* Bright turquoise scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #05303a;
+  background: #d8f1f3;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #146d7e;
+  background: #67b9c4;
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #1a889d;
+  background: #0e7490;
 }

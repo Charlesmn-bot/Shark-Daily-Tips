@@ -5,9 +5,11 @@ import {
   Download,
   Loader2,
   Search,
+  Settings2,
   Sparkles,
 } from 'lucide-react';
 import {
+  AiConfigSettings,
   AiProvider,
   AiProviderAvailability,
   DailySharkCard,
@@ -17,6 +19,7 @@ import {
   TIER_BLUEPRINTS,
   formatKES,
 } from '../types/shark';
+import { ActivePanel } from './HeaderBar';
 
 interface SlipsDashboardProps {
   activeCard: DailySharkCard | undefined;
@@ -24,6 +27,8 @@ interface SlipsDashboardProps {
   onChangeDate: (date: string) => void;
   selectedProvider: AiProvider;
   onChangeProvider: (provider: AiProvider) => void;
+  aiConfig: AiConfigSettings;
+  onChangeAiConfig: (config: AiConfigSettings) => void;
   providerAvailability: AiProviderAvailability;
   isGenerating: boolean;
   isOnline: boolean;
@@ -31,7 +36,7 @@ interface SlipsDashboardProps {
   onGenerate: () => void;
   onExportCsv: () => void;
   onSetSlipStatus: (slipNumber: SlipNumber, status: SlipStatus) => void;
-  onOpenPanel: (panel: 'teams' | 'bankroll' | 'scheduler') => void;
+  onOpenPanel: (panel: ActivePanel) => void;
 }
 
 function SlipCard({
@@ -45,34 +50,34 @@ function SlipCard({
   const probableWinKES = Math.round(slip.stakeKES * slip.totalSlipOdds);
 
   return (
-    <article className="flex flex-col justify-between rounded-xl border border-[#136E80] bg-[#094B59]">
+    <article className="flex flex-col justify-between rounded-xl border border-cyan-200 bg-white shadow-xs">
       {/* Slip Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#136E80] px-5 py-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-cyan-100 px-5 py-4">
         <div>
           <div className="flex items-baseline gap-2">
-            <h2 className="font-display text-lg font-bold text-white">
+            <h2 className="font-display text-lg font-bold text-slate-900">
               {slip.isBonus ? `Bonus Slip ${slip.slipNumber}` : `Slip ${slip.slipNumber}`}
             </h2>
-            <span className="text-sm font-medium text-teal-200">
+            <span className="text-sm font-semibold text-cyan-800">
               · {slip.tierName}
             </span>
           </div>
-          <p className="mt-0.5 font-mono text-xs text-teal-200/75 tabular-nums">
+          <p className="mt-0.5 font-mono text-xs text-slate-500 tabular-nums">
             Confidence: {slip.confidenceRating} · Target {slip.targetOddsRange}
           </p>
         </div>
 
         {/* Simple WIN / LOSS / PENDING Selector */}
-        <div className="flex items-center gap-1 rounded-lg bg-[#05303A] p-1">
+        <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
           {(['WIN', 'LOSS', 'PENDING'] as SlipStatus[]).map((statusOpt) => {
             const active = slip.status === statusOpt;
             const cls = active
               ? statusOpt === 'WIN'
-                ? 'bg-emerald-500 text-[#042C35]'
+                ? 'bg-emerald-600 text-white'
                 : statusOpt === 'LOSS'
-                  ? 'bg-red-500 text-white'
-                  : 'bg-amber-400 text-[#042C35]'
-              : 'text-teal-100/75 hover:text-white';
+                  ? 'bg-red-600 text-white'
+                  : 'bg-amber-400 text-slate-950'
+              : 'text-slate-600 hover:text-slate-900';
             return (
               <button
                 key={statusOpt}
@@ -88,9 +93,9 @@ function SlipCard({
       </div>
 
       {/* Match Legs */}
-      <div className="divide-y divide-[#136E80] px-5">
+      <div className="divide-y divide-slate-100 px-5">
         {slip.legs.length === 0 ? (
-          <div className="py-6 text-center text-xs text-teal-200/70">
+          <div className="py-6 text-center text-xs text-slate-500">
             No matches generated for this slip yet.
           </div>
         ) : (
@@ -100,10 +105,10 @@ function SlipCard({
               <div key={leg.id} className="py-4">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <h3 className="text-base font-semibold text-white">
+                    <h3 className="text-base font-bold text-slate-900">
                       {leg.match}
                     </h3>
-                    <p className="mt-0.5 font-mono text-xs text-teal-200/75 tabular-nums">
+                    <p className="mt-0.5 font-mono text-xs text-slate-500 tabular-nums">
                       {leg.date} · {leg.kickoffEAT}
                     </p>
                   </div>
@@ -113,7 +118,7 @@ function SlipCard({
                       type="button"
                       onClick={() => setExpandedLegId(isOpen ? null : leg.id)}
                       aria-expanded={isOpen}
-                      className="inline-flex items-center gap-1 rounded-md border border-[#1A8499] bg-[#05303A] px-2.5 py-1 text-[11px] font-medium text-teal-100 hover:border-teal-300 hover:text-white shrink-0"
+                      className="inline-flex items-center gap-1 rounded-md border border-cyan-200 bg-cyan-50 px-2.5 py-1 text-[11px] font-semibold text-cyan-900 hover:border-cyan-400 hover:bg-cyan-100 shrink-0"
                     >
                       {isOpen ? (
                         <ChevronDown className="h-3 w-3" aria-hidden="true" />
@@ -125,28 +130,28 @@ function SlipCard({
                   )}
                 </div>
 
-                <div className="mt-3 grid grid-cols-1 gap-3 rounded-lg bg-[#05303A] p-3 sm:grid-cols-2">
+                <div className="mt-3 grid grid-cols-1 gap-3 rounded-lg border border-emerald-100 bg-emerald-50/70 p-3 sm:grid-cols-2">
                   <div>
-                    <p className="text-[11px] font-medium text-teal-200/75">
+                    <p className="text-[11px] font-semibold text-slate-500">
                       Market
                     </p>
-                    <p className="mt-0.5 text-sm font-semibold text-emerald-300">
+                    <p className="mt-0.5 text-sm font-bold text-emerald-800">
                       {leg.primarySelection}
                     </p>
                   </div>
 
                   <div>
-                    <p className="text-[11px] font-medium text-teal-200/75">
+                    <p className="text-[11px] font-semibold text-slate-500">
                       Alternative Market
                     </p>
-                    <p className="mt-0.5 text-sm font-medium text-teal-50">
+                    <p className="mt-0.5 text-sm font-semibold text-slate-800">
                       {leg.saferAlternative}
                     </p>
                   </div>
                 </div>
 
                 {isOpen && leg.rationale && (
-                  <p className="mt-2.5 text-xs leading-relaxed text-teal-100/90">
+                  <p className="mt-2.5 text-xs leading-relaxed text-slate-600">
                     {leg.rationale}
                   </p>
                 )}
@@ -157,24 +162,24 @@ function SlipCard({
       </div>
 
       {/* Slip Financial Summary Footer */}
-      <div className="grid grid-cols-3 divide-x divide-[#136E80] rounded-b-xl border-t border-[#136E80] bg-[#05303A]">
+      <div className="grid grid-cols-3 divide-x divide-cyan-100 rounded-b-xl border-t border-cyan-100 bg-[#F4FBFB]">
         <div className="px-4 py-3.5">
-          <p className="text-[11px] font-medium text-teal-200/75">Total Odds</p>
-          <p className="mt-0.5 font-mono text-base font-bold text-white tabular-nums">
+          <p className="text-[11px] font-medium text-slate-500">Total Odds</p>
+          <p className="mt-0.5 font-mono text-base font-bold text-slate-900 tabular-nums">
             {slip.totalSlipOdds.toFixed(2)}
           </p>
         </div>
 
         <div className="px-4 py-3.5">
-          <p className="text-[11px] font-medium text-teal-200/75">Wage Amount</p>
-          <p className="mt-0.5 font-mono text-base font-bold text-white tabular-nums">
+          <p className="text-[11px] font-medium text-slate-500">Wage Amount</p>
+          <p className="mt-0.5 font-mono text-base font-bold text-slate-900 tabular-nums">
             {formatKES(slip.stakeKES)}
           </p>
         </div>
 
         <div className="px-4 py-3.5">
-          <p className="text-[11px] font-medium text-teal-200/75">Probable Win</p>
-          <p className="mt-0.5 font-mono text-base font-bold text-emerald-300 tabular-nums">
+          <p className="text-[11px] font-medium text-slate-500">Probable Win</p>
+          <p className="mt-0.5 font-mono text-base font-bold text-emerald-700 tabular-nums">
             {formatKES(probableWinKES)}
           </p>
         </div>
@@ -189,6 +194,8 @@ export function SlipsDashboard({
   onChangeDate,
   selectedProvider,
   onChangeProvider,
+  aiConfig,
+  onChangeAiConfig,
   providerAvailability,
   isGenerating,
   isOnline,
@@ -222,19 +229,29 @@ export function SlipsDashboard({
   return (
     <section aria-label="Five Daily Slips Dashboard" className="py-6">
       {/* Clean, Minimal Dashboard Action Bar */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
         <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-white">
+          <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">
             Today&apos;s 5 Slips
           </h1>
-          <p className="mt-0.5 text-xs text-teal-100/80">
+          <p className="mt-0.5 text-xs text-slate-600">
             Slate Date:{' '}
-            <span className="font-mono text-white tabular-nums">{selectedDate}</span>
+            <span className="font-mono font-semibold text-slate-900 tabular-nums">
+              {selectedDate}
+            </span>
             {activeCard?.providerUsed ? (
               <>
                 {' · '}
-                <span className="text-emerald-300">
-                  Generated by {activeCard.providerUsed}
+                <span className="font-medium text-emerald-700">
+                  {activeCard.providerUsed}
+                </span>
+              </>
+            ) : null}
+            {typeof activeCard?.latencyMs === 'number' && activeCard.latencyMs > 0 ? (
+              <>
+                {' · '}
+                <span className="font-mono text-slate-600 tabular-nums">
+                  {(activeCard.latencyMs / 1000).toFixed(1)}s
                 </span>
               </>
             ) : null}
@@ -242,29 +259,29 @@ export function SlipsDashboard({
             <button
               type="button"
               onClick={() => onOpenPanel('teams')}
-              className="underline decoration-teal-300/40 underline-offset-2 hover:text-white"
+              className="font-medium text-cyan-800 underline decoration-cyan-600/40 underline-offset-2 hover:text-cyan-950"
             >
-              Manage Favorites &amp; Blacklist
+              Favorites &amp; Blacklist
             </button>
             {' · '}
             <button
               type="button"
-              onClick={() => onOpenPanel('bankroll')}
-              className="underline decoration-teal-300/40 underline-offset-2 hover:text-white"
+              onClick={() => onOpenPanel('it')}
+              className="font-medium text-cyan-800 underline decoration-cyan-600/40 underline-offset-2 hover:text-cyan-950"
             >
-              View Bankroll &amp; Calendars
+              IT &amp; AI Settings
             </button>
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <label className="flex items-center gap-1.5 text-xs text-teal-100">
+          <label className="flex items-center gap-1.5 text-xs text-slate-700">
             <span className="sr-only">AI Engine</span>
             <select
               value={selectedProvider}
               onChange={(e) => onChangeProvider(e.target.value as AiProvider)}
               aria-label="Select AI Engine"
-              className="rounded-lg border border-[#1A8499] bg-[#05303A] px-3 py-2 text-xs font-medium text-white focus:border-teal-300 focus:outline-none"
+              className="rounded-lg border border-cyan-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900 focus:border-cyan-600 focus:outline-none"
             >
               <option value="auto">Auto AI (Gemini → Perplexity → Claude)</option>
               <option value="gemini">
@@ -280,24 +297,54 @@ export function SlipsDashboard({
             </select>
           </label>
 
+          {/* Fast vs Deep Google Search Toggle */}
+          <div
+            role="group"
+            aria-label="Google Search Mode"
+            className="flex items-center rounded-lg border border-cyan-300 bg-white p-0.5 text-xs font-semibold"
+          >
+            <button
+              type="button"
+              onClick={() => onChangeAiConfig({ ...aiConfig, searchMode: 'fast' })}
+              className={`rounded-md px-2.5 py-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                aiConfig.searchMode === 'fast'
+                  ? 'bg-emerald-700 text-white'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Fast Search
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeAiConfig({ ...aiConfig, searchMode: 'deep' })}
+              className={`rounded-md px-2.5 py-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                aiConfig.searchMode === 'deep'
+                  ? 'bg-cyan-700 text-white'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Deep Google
+            </button>
+          </div>
+
           <input
             type="date"
             aria-label="Slate Date (EAT)"
             value={selectedDate}
             onChange={(e) => onChangeDate(e.target.value)}
-            className="rounded-lg border border-[#1A8499] bg-[#05303A] px-3 py-2 font-mono text-xs text-white focus:border-teal-300 focus:outline-none tabular-nums"
+            className="rounded-lg border border-cyan-300 bg-white px-3 py-2 font-mono text-xs font-medium text-slate-900 focus:border-cyan-600 focus:outline-none tabular-nums"
           />
 
           <button
             type="button"
             onClick={onGenerate}
             disabled={isGenerating}
-            className="inline-flex items-center gap-2 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-[#042C35] transition-colors hover:bg-emerald-400 disabled:cursor-not-allowed disabled:bg-emerald-900/50 disabled:text-emerald-200/60 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-600 disabled:cursor-not-allowed disabled:bg-emerald-900/40 whitespace-nowrap shrink-0"
           >
             {isGenerating ? (
               <>
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                <span>Connecting to AI…</span>
+                <span>Searching Google &amp; AI…</span>
               </>
             ) : (
               <>
@@ -311,7 +358,7 @@ export function SlipsDashboard({
             <button
               type="button"
               onClick={onExportCsv}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#1A8499] bg-[#094B59] px-3.5 py-2 text-xs font-semibold text-teal-50 hover:border-teal-300 hover:bg-[#0D5D6E] whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-300 bg-white px-3.5 py-2 text-xs font-semibold text-cyan-900 hover:border-cyan-500 hover:bg-cyan-50 whitespace-nowrap shrink-0"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Export .CSV</span>
@@ -323,10 +370,20 @@ export function SlipsDashboard({
       {errorMessage && (
         <div
           role="alert"
-          className="mt-4 rounded-xl border border-red-400/50 bg-red-950/45 px-4 py-3 text-sm text-red-100"
+          className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-900"
         >
-          <strong className="font-semibold text-red-200">Scan Error: </strong>
-          {errorMessage}
+          <div>
+            <strong className="font-bold text-red-950">Scan Error: </strong>
+            {errorMessage}
+          </div>
+          <button
+            type="button"
+            onClick={() => onOpenPanel('it')}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold text-red-900 hover:bg-red-100 whitespace-nowrap shrink-0"
+          >
+            <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Open IT &amp; AI Panel</span>
+          </button>
         </div>
       )}
 
@@ -336,30 +393,41 @@ export function SlipsDashboard({
           {Array.from({ length: 5 }).map((_, idx) => (
             <div
               key={idx}
-              className="h-56 animate-pulse rounded-xl border border-[#136E80] bg-[#094B59] p-5"
+              className="h-56 animate-pulse rounded-xl border border-cyan-200 bg-white p-5"
             >
-              <div className="h-5 w-44 rounded bg-[#0E6476]" />
-              <div className="mt-4 h-16 rounded bg-[#05303A]" />
-              <div className="mt-4 h-12 rounded bg-[#05303A]" />
+              <div className="h-5 w-44 rounded bg-cyan-100" />
+              <div className="mt-4 h-16 rounded bg-emerald-50" />
+              <div className="mt-4 h-12 rounded bg-slate-100" />
             </div>
           ))}
         </div>
       ) : !hasAnyLegs ? (
-        <div className="mt-6 rounded-xl border border-[#136E80] bg-[#094B59] px-6 py-16 text-center">
-          <p className="font-display text-lg font-semibold text-white">
+        <div className="mt-6 rounded-xl border border-cyan-200 bg-white px-6 py-16 text-center shadow-xs">
+          <p className="font-display text-lg font-bold text-slate-900">
             No slips generated for {selectedDate} yet
           </p>
-          <p className="mx-auto mt-1.5 max-w-md text-xs leading-relaxed text-teal-100/80">
-            Select Gemini AI, Perplexity AI, Claude AI, or Auto failover and click Generate Slips to run the forensic prompt and populate all 5 slips.
+          <p className="mx-auto mt-1.5 max-w-md text-xs leading-relaxed text-slate-600">
+            Connected to Google Search Grounding, Perplexity AI, and Claude AI. Click Generate Slips to scan today&apos;s fixtures or check connections in the IT &amp; AI panel.
           </p>
-          <button
-            type="button"
-            onClick={onGenerate}
-            className="mt-5 inline-flex items-center gap-2 rounded-lg bg-emerald-500 px-5 py-2.5 text-xs font-semibold text-[#042C35] transition-colors hover:bg-emerald-400"
-          >
-            <Sparkles className="h-4 w-4" aria-hidden="true" />
-            <span>Generate Slips</span>
-          </button>
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={onGenerate}
+              className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-600"
+            >
+              <Sparkles className="h-4 w-4" aria-hidden="true" />
+              <span>Generate Slips</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onOpenPanel('it')}
+              className="inline-flex items-center gap-2 rounded-lg border border-cyan-300 bg-cyan-50 px-4 py-2.5 text-xs font-semibold text-cyan-900 transition-colors hover:bg-cyan-100"
+            >
+              <Settings2 className="h-4 w-4" aria-hidden="true" />
+              <span>Open IT &amp; AI Panel</span>
+            </button>
+          </div>
         </div>
       ) : (
         <>
@@ -380,7 +448,7 @@ export function SlipsDashboard({
               <button
                 type="button"
                 onClick={() => setShowBonusLongshot((prev) => !prev)}
-                className="text-xs font-semibold text-teal-200 underline decoration-teal-400/40 underline-offset-4 hover:text-white"
+                className="text-xs font-semibold text-cyan-900 underline decoration-cyan-500/50 underline-offset-4 hover:text-cyan-950"
               >
                 {showBonusLongshot
                   ? 'Hide Bonus 7-Day Weekly Longshot (Slip 6)'

@@ -19,8 +19,8 @@ export default defineConfig(() => {
           short_name: 'SharkDesk',
           description:
             'Offline-first EAT (UTC+3) football syndication portfolio and 10,000 KES daily bankroll dashboard.',
-          theme_color: '#063B47',
-          background_color: '#063B47',
+          theme_color: '#095D6D',
+          background_color: '#E8F8F9',
           display: 'standalone',
           start_url: '/',
           scope: '/',
@@ -47,6 +47,7 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          navigateFallbackDenylist: [/^\/api\//, /^\/\.netlify\//],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

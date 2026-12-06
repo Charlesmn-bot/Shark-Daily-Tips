@@ -1,4 +1,5 @@
 import {
+  AiConfigSettings,
   AiProvider,
   DAILY_DEPOSIT_BASELINE_KES,
   DailySharkCard,
@@ -13,6 +14,7 @@ const BLACKLIST_STORAGE_KEY = 'shark_syndicator_redflag_blacklist_v1';
 const CUSTOM_MATCHES_STORAGE_KEY = 'shark_syndicator_custom_matches_v1';
 const SCHEDULER_STORAGE_KEY = 'shark_syndicator_scheduler_v1';
 const PROVIDER_STORAGE_KEY = 'shark_syndicator_ai_provider_v1';
+const AI_CONFIG_STORAGE_KEY = 'shark_syndicator_ai_config_v1';
 
 export function loadSelectedProvider(): AiProvider {
   try {
@@ -34,6 +36,33 @@ export function loadSelectedProvider(): AiProvider {
 export function saveSelectedProvider(provider: AiProvider): void {
   try {
     localStorage.setItem(PROVIDER_STORAGE_KEY, provider);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadAiConfig(): AiConfigSettings {
+  try {
+    const raw = localStorage.getItem(AI_CONFIG_STORAGE_KEY);
+    if (!raw) {
+      return { searchMode: 'fast', geminiModel: 'gemini-3.1-flash-lite' };
+    }
+    const parsed = JSON.parse(raw) as Partial<AiConfigSettings>;
+    return {
+      searchMode: parsed.searchMode === 'deep' ? 'deep' : 'fast',
+      geminiModel:
+        parsed.geminiModel === 'gemini-4-hydrogen'
+          ? 'gemini-4-hydrogen'
+          : 'gemini-3.1-flash-lite',
+    };
+  } catch {
+    return { searchMode: 'fast', geminiModel: 'gemini-3.1-flash-lite' };
+  }
+}
+
+export function saveAiConfig(config: AiConfigSettings): void {
+  try {
+    localStorage.setItem(AI_CONFIG_STORAGE_KEY, JSON.stringify(config));
   } catch {
     // Ignore storage errors
   }

@@ -4,12 +4,15 @@ import { AutoSchedulerPanel } from './components/AutoSchedulerPanel';
 import { BankrollCalendarLedger } from './components/BankrollCalendarLedger';
 import { BriefingBanner } from './components/BriefingBanner';
 import { ActivePanel, HeaderBar } from './components/HeaderBar';
+import { ITIntegrationPanel } from './components/ITIntegrationPanel';
 import { KpiBar } from './components/KpiBar';
 import { PortfolioSection } from './components/PortfolioSection';
 import { SlipsDashboard } from './components/SlipsDashboard';
 import { TeamsAndBlacklistPanel } from './components/TeamsAndBlacklistPanel';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import {
+  AiConfigSettings,
+  AiConnectionTestResult,
   AiProvider,
   AiProviderAvailability,
   DailySharkCard,
@@ -45,12 +48,14 @@ import {
 import {
   LedgerMap,
   createBlankCard,
+  loadAiConfig,
   loadCustomMatchesToday,
   loadFavoriteTeams,
   loadLedger,
   loadRedFlagBlacklist,
   loadSchedulerSettings,
   loadSelectedProvider,
+  saveAiConfig,
   saveCustomMatchesToday,
   saveFavoriteTeams,
   saveLedger,
@@ -58,6 +63,24 @@ import {
   saveSchedulerSettings,
   saveSelectedProvider,
 } from './utils/storage';
+
+async function safeParseJsonResponse(
+  response: Response
+): Promise<{ json: Record<string, unknown> | null; rawText: string }> {
+  const rawText = await response.text();
+  if (!rawText) {
+    return { json: null, rawText: '' };
+  }
+  try {
+    const parsed = JSON.parse(rawText);
+    if (parsed && typeof parsed === 'object') {
+      return { json: parsed as Record<string, unknown>, rawText };
+    }
+    return { json: null, rawText };
+  } catch {
+    return { json: null, rawText };
+  }
+}
 
 export default function App() {
   const isOnline = useOnlineStatus();
@@ -67,12 +90,18 @@ export default function App() {
   const [selectedProvider, setSelectedProvider] = useState<AiProvider>(() =>
     loadSelectedProvider()
   );
+  const [aiConfig, setAiConfig] = useState<AiConfigSettings>(() => loadAiConfig());
   const [providerAvailability, setProviderAvailability] =
     useState<AiProviderAvailability>({
       gemini: true,
       claude: false,
       perplexity: false,
+      googleSearchEnabled: true,
     });
+  const [isRefreshingProviders, setIsRefreshingProviders] = useState(false);
+  const [isTestingConnection, setIsTestingConnection] = useState(false);
+  const [connectionTestResult, setConnectionTestResult] =
+    useState<AiConnectionTestResult | null>(null);
 
   const [ledger, setLedger] = useState<LedgerMap>(() => loadLedger());
   const [favoriteTeams, setFavoriteTeams] = useState<string[]>(() =>
@@ -103,22 +132,27 @@ export default function App() {
   const isGeneratingRef = useRef<boolean>(false);
   const idbHydratedRef = useRef<boolean>(false);
 
+  const refreshProviders = useCallback(async () => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    setIsRefreshingProviders(true);
+    try {
+      const res = await fetch('/api/providers', { cache: 'no-store' });
+      const { json } = await safeParseJsonResponse(res);
+      if (res.ok && json && typeof json.gemini === 'boolean') {
+        setProviderAvailability(json as unknown as AiProviderAvailability);
+      }
+    } catch {
+      // Ignore transient network errors on refresh
+    } finally {
+      setIsRefreshingProviders(false);
+    }
+  }, []);
+
   // Query configured AI providers when online
   useEffect(() => {
     if (!isOnline) return;
-    let active = true;
-    fetch('/api/providers')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: AiProviderAvailability | null) => {
-        if (active && data) {
-          setProviderAvailability(data);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [isOnline]);
+    void refreshProviders();
+  }, [isOnline, refreshProviders]);
 
   // Hydrate from IndexedDB on local machine startup if localStorage was cleared
   useEffect(() => {
@@ -152,6 +186,7 @@ export default function App() {
     saveCustomMatchesToday(customMatchesToday);
     saveSchedulerSettings(schedulerSettings);
     saveSelectedProvider(selectedProvider);
+    saveAiConfig(aiConfig);
 
     if (idbHydratedRef.current || Object.keys(ledger).length > 0) {
       void persistBundleToIndexedDB({
@@ -171,6 +206,7 @@ export default function App() {
     customMatchesToday,
     schedulerSettings,
     selectedProvider,
+    aiConfig,
   ]);
 
   const activeCard = ledger[selectedDate];
@@ -187,6 +223,53 @@ export default function App() {
       dateEAT: selectedDate,
     };
   }, [activeCard, selectedDate]);
+
+  const handleRunConnectionTest = useCallback(async () => {
+    if (isTestingConnection) return;
+    setIsTestingConnection(true);
+    try {
+      const response = await fetch('/api/ai/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: selectedProvider,
+          searchMode: aiConfig.searchMode,
+          geminiModel: aiConfig.geminiModel,
+        }),
+      });
+      const { json, rawText } = await safeParseJsonResponse(response);
+      if (json && typeof json.ok === 'boolean') {
+        setConnectionTestResult(json as unknown as AiConnectionTestResult);
+      } else {
+        setConnectionTestResult({
+          ok: false,
+          provider: selectedProvider,
+          searchMode: aiConfig.searchMode,
+          googleSearchActive: false,
+          latencyMs: 0,
+          groundedSourcesCount: 0,
+          sampleSources: [],
+          detail: 'Unexpected server response.',
+          error: `HTTP ${response.status}: ${rawText.slice(0, 180) || response.statusText}`,
+        });
+      }
+      void refreshProviders();
+    } catch (err: unknown) {
+      setConnectionTestResult({
+        ok: false,
+        provider: selectedProvider,
+        searchMode: aiConfig.searchMode,
+        googleSearchActive: false,
+        latencyMs: 0,
+        groundedSourcesCount: 0,
+        sampleSources: [],
+        detail: 'Network error testing AI connection.',
+        error: err instanceof Error ? err.message : 'Unable to reach /api/ai/test',
+      });
+    } finally {
+      setIsTestingConnection(false);
+    }
+  }, [aiConfig, isTestingConnection, refreshProviders, selectedProvider]);
 
   const runSharkCardScan = useCallback(
     async (options?: { targetDate?: string; isAutoRun?: boolean }) => {
@@ -235,6 +318,8 @@ export default function App() {
           },
           body: JSON.stringify({
             provider: selectedProvider,
+            searchMode: aiConfig.searchMode,
+            geminiModel: aiConfig.geminiModel,
             customMatches: cleanedInput,
             favoriteTeams: safeFavorites,
             blacklistedTeams: redFlagBlacklist.map((b) => ({
@@ -245,16 +330,20 @@ export default function App() {
           }),
         });
 
-        const payload = await response.json();
-        if (!response.ok) {
-          throw new Error(
-            typeof payload?.error === 'string'
-              ? payload.error
-              : 'Unable to complete forensic Shark Card scan.'
-          );
+        const { json, rawText } = await safeParseJsonResponse(response);
+        if (!response.ok || !json) {
+          const serverError =
+            json && typeof json.error === 'string'
+              ? json.error
+              : json && typeof json.message === 'string'
+                ? json.message
+                : rawText && !rawText.trim().startsWith('<')
+                  ? `Server error (${response.status}): ${rawText.slice(0, 180)}`
+                  : `Backend endpoint unavailable (HTTP ${response.status}). Check your AI connection and API keys in the IT & AI Panel.`;
+          throw new Error(serverError);
         }
 
-        const generatedCard = payload as DailySharkCard & {
+        const generatedCard = json as unknown as DailySharkCard & {
           blockedTeamsNotice?: string[];
         };
 
@@ -310,6 +399,8 @@ export default function App() {
       }
     },
     [
+      aiConfig.geminiModel,
+      aiConfig.searchMode,
       customMatchesToday,
       favoriteTeams,
       redFlagBlacklist,
@@ -580,7 +671,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#063B47] text-[#F0FDFA]">
+    <div className="min-h-screen bg-[#E8F8F9] text-slate-900">
       <HeaderBar
         activePanel={activePanel}
         onSelectPanel={setActivePanel}
@@ -594,17 +685,17 @@ export default function App() {
         {autoReadyBanner && activePanel !== 'scheduler' && (
           <div
             role="status"
-            className="mt-4 flex items-center justify-between gap-4 rounded-xl border border-emerald-400/50 bg-emerald-950/45 px-4 py-3 text-sm text-emerald-100"
+            className="mt-4 flex items-center justify-between gap-4 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-950"
           >
             <div className="flex items-center gap-2.5">
-              <BellRing className="h-4 w-4 text-emerald-300 shrink-0" aria-hidden="true" />
-              <span className="font-medium">{autoReadyBanner}</span>
+              <BellRing className="h-4 w-4 text-emerald-700 shrink-0" aria-hidden="true" />
+              <span className="font-semibold">{autoReadyBanner}</span>
             </div>
             <button
               type="button"
               onClick={() => setAutoReadyBanner(null)}
               aria-label="Dismiss notification banner"
-              className="rounded p-1 text-emerald-200 hover:bg-emerald-900/50 hover:text-white"
+              className="rounded p-1 text-emerald-700 hover:bg-emerald-100 hover:text-emerald-950"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -619,6 +710,8 @@ export default function App() {
             onChangeDate={setSelectedDate}
             selectedProvider={selectedProvider}
             onChangeProvider={setSelectedProvider}
+            aiConfig={aiConfig}
+            onChangeAiConfig={setAiConfig}
             providerAvailability={providerAvailability}
             isGenerating={isGenerating}
             isOnline={isOnline}
@@ -709,6 +802,25 @@ export default function App() {
 
             <BriefingBanner activeCard={activeCard} />
           </div>
+        )}
+
+        {/* PANEL 5: IT & AI API Integration Console */}
+        {activePanel === 'it' && (
+          <ITIntegrationPanel
+            selectedProvider={selectedProvider}
+            onChangeProvider={setSelectedProvider}
+            aiConfig={aiConfig}
+            onChangeAiConfig={setAiConfig}
+            providerAvailability={providerAvailability}
+            isOnline={isOnline}
+            isRefreshingProviders={isRefreshingProviders}
+            onRefreshProviders={() => void refreshProviders()}
+            isTestingConnection={isTestingConnection}
+            connectionTestResult={connectionTestResult}
+            onRunConnectionTest={() => void handleRunConnectionTest()}
+            lastScanLatencyMs={activeCard?.latencyMs}
+            lastProviderUsed={activeCard?.providerUsed}
+          />
         )}
       </main>
     </div>

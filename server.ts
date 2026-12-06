@@ -11,6 +11,8 @@ import {
   GenerateSharkCardInput,
   getProviderAvailability,
   mapSharkErrorResponse,
+  testAiProviderConnection,
+  TestConnectionInput,
 } from './lib/sharkGenerator.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -74,7 +76,33 @@ async function startServer() {
   });
 
   app.get('/api/providers', (_req, res) => {
-    res.json(getProviderAvailability());
+    res.json({
+      ...getProviderAvailability(),
+      runtime: 'express',
+      googleSearchEnabled: true,
+    });
+  });
+
+  app.post('/api/ai/test', async (req, res) => {
+    try {
+      const result = await testAiProviderConnection(
+        (req.body ?? {}) as TestConnectionInput
+      );
+      res.status(result.ok ? 200 : 502).json(result);
+    } catch (err: unknown) {
+      const { status, error } = mapSharkErrorResponse(err);
+      res.status(status).json({
+        ok: false,
+        provider: 'unknown',
+        searchMode: 'fast',
+        googleSearchActive: false,
+        latencyMs: 0,
+        groundedSourcesCount: 0,
+        sampleSources: [],
+        detail: 'Connection test failed.',
+        error,
+      });
+    }
   });
 
   app.post('/api/shark-card/generate', async (req, res) => {
