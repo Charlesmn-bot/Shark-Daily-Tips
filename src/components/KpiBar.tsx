@@ -1,0 +1,196 @@
+import { HardDriveDownload, Upload } from 'lucide-react';
+import { ChangeEvent, useRef } from 'react';
+import { DayBankrollSummary, formatKES } from '../types/shark';
+
+interface KpiBarProps {
+  summary: DayBankrollSummary;
+  onExportBackup: () => void;
+  onImportBackup: (file: File) => void;
+  backupMessage: string | null;
+}
+
+export function KpiBar({
+  summary,
+  onExportBackup,
+  onImportBackup,
+  backupMessage,
+}: KpiBarProps) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const isProfit = summary.netProfitLossKES > 0;
+  const isLoss = summary.netProfitLossKES < 0;
+
+  const netLabel = isProfit ? 'Net Profit' : isLoss ? 'Net Loss' : 'Break Even';
+  const netColorClass = isProfit
+    ? 'text-emerald-300'
+    : isLoss
+      ? 'text-red-300'
+      : 'text-white';
+
+  const hasWithdrawal = summary.withdrawTonightKES > 0;
+
+  function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (file) {
+      onImportBackup(file);
+      e.target.value = '';
+    }
+  }
+
+  return (
+    <section id="overview" aria-label="Daily Bankroll KPIs" className="pt-6">
+      <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
+            Daily Bankroll Terminal
+          </h1>
+          <p className="mt-0.5 text-xs text-teal-100/80">
+            Calibrated for Charles · EAT (UTC+3) · Local Machine Persistence · Selected Slate{' '}
+            <span className="font-mono text-white tabular-nums">{summary.dateEAT}</span>
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 text-xs text-teal-100/85">
+          <span>
+            Won:{' '}
+            <strong className="font-mono text-emerald-300 tabular-nums">
+              {summary.winCount}
+            </strong>
+          </span>
+          <span aria-hidden="true" className="text-teal-400/50">
+            /
+          </span>
+          <span>
+            Lost:{' '}
+            <strong className="font-mono text-red-300 tabular-nums">
+              {summary.lossCount}
+            </strong>
+          </span>
+          <span aria-hidden="true" className="text-teal-400/50">
+            /
+          </span>
+          <span>
+            Pending:{' '}
+            <strong className="font-mono text-amber-300 tabular-nums">
+              {summary.pendingCount}
+            </strong>
+          </span>
+
+          <span aria-hidden="true" className="text-teal-400/50">
+            ·
+          </span>
+
+          <button
+            type="button"
+            onClick={onExportBackup}
+            className="inline-flex items-center gap-1 text-xs font-medium text-teal-200 underline decoration-teal-400/40 underline-offset-2 hover:text-white"
+          >
+            <HardDriveDownload className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Save Local Backup</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="inline-flex items-center gap-1 text-xs font-medium text-teal-200 underline decoration-teal-400/40 underline-offset-2 hover:text-white"
+          >
+            <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Restore Backup</span>
+          </button>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="application/json,.json"
+            onChange={handleFileChange}
+            className="hidden"
+          />
+        </div>
+      </div>
+
+      {backupMessage && (
+        <p className="mb-3 text-xs font-medium text-teal-200">{backupMessage}</p>
+      )}
+
+      <div className="grid grid-cols-1 divide-y divide-[#136E80] rounded-xl border border-[#136E80] bg-[#094B59] sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-5 lg:divide-x">
+        {/* KPI 1: Daily Deposit */}
+        <div className="p-4 sm:p-5">
+          <p className="text-xs font-medium text-teal-100/80">Daily Deposit</p>
+          <p className="mt-1.5 font-mono text-xl font-bold tracking-tight text-white tabular-nums">
+            {formatKES(summary.dailyDepositKES)}
+          </p>
+          <p className="mt-1 text-xs text-teal-200/70">
+            Next-day bankroll reset baseline
+          </p>
+        </div>
+
+        {/* KPI 2: Active Staked Amount */}
+        <div className="border-[#136E80] p-4 sm:border-t lg:border-t-0 sm:p-5">
+          <p className="text-xs font-medium text-teal-100/80">Active Staked Amount</p>
+          <p className="mt-1.5 font-mono text-xl font-bold tracking-tight text-white tabular-nums">
+            {formatKES(summary.activeStakedKES)}
+          </p>
+          <p className="mt-1 text-xs text-teal-200/70">
+            Total allocated:{' '}
+            <span className="font-mono text-teal-100 tabular-nums">
+              {formatKES(summary.totalStakedKES)}
+            </span>
+          </p>
+        </div>
+
+        {/* KPI 3: Projected Return */}
+        <div className="border-[#136E80] p-4 sm:border-t lg:border-t-0 sm:p-5">
+          <p className="text-xs font-medium text-teal-100/80">Projected Return</p>
+          <p className="mt-1.5 font-mono text-xl font-bold tracking-tight text-white tabular-nums">
+            {formatKES(summary.projectedReturnKES)}
+          </p>
+          <p className="mt-1 text-xs text-teal-200/70">
+            Realized:{' '}
+            <span className="font-mono text-teal-100 tabular-nums">
+              {formatKES(summary.realizedPayoutKES)}
+            </span>
+          </p>
+        </div>
+
+        {/* KPI 4: Today's Net Profit/Loss */}
+        <div className="border-[#136E80] p-4 sm:border-t lg:border-t-0 sm:p-5">
+          <p className="text-xs font-medium text-teal-100/80">
+            Today&apos;s Net Profit / Loss
+          </p>
+          <p
+            className={`mt-1.5 font-mono text-xl font-bold tracking-tight tabular-nums ${netColorClass}`}
+          >
+            {summary.netProfitLossKES > 0 ? '+' : ''}
+            {formatKES(summary.netProfitLossKES)}
+          </p>
+          <p className="mt-1 text-xs text-teal-100/80">
+            Status: <span className={`font-semibold ${netColorClass}`}>{netLabel}</span>
+          </p>
+        </div>
+
+        {/* KPI 5: Amount to Withdraw Tonight */}
+        <div
+          className={`border-[#136E80] p-4 sm:col-span-2 sm:border-t lg:col-span-1 lg:border-t-0 sm:p-5 ${
+            hasWithdrawal ? 'bg-emerald-900/35' : ''
+          }`}
+        >
+          <p className="text-xs font-medium text-teal-100/80">
+            Amount to Withdraw Tonight
+          </p>
+          <p
+            className={`mt-1.5 font-mono text-xl font-bold tracking-tight tabular-nums ${
+              hasWithdrawal ? 'text-emerald-300' : 'text-teal-100'
+            }`}
+          >
+            {formatKES(summary.withdrawTonightKES)}
+          </p>
+          <p className="mt-1 text-xs text-teal-200/70">
+            {hasWithdrawal
+              ? 'Skim tonight · keep 10,000 KES'
+              : 'Requires payout above 10,000 KES'}
+          </p>
+        </div>
+      </div>
+    </section>
+  );
+}
