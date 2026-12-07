@@ -5,6 +5,7 @@ import { PWAInstallButton } from './PWAInstallButton';
 
 export type ActivePanel =
   | 'slips'
+  | 'analysis'
   | 'teams'
   | 'autorun'
   | 'bankroll'
@@ -21,6 +22,7 @@ interface HeaderBarProps {
 
 const NAV_ITEMS: Array<{ id: ActivePanel; label: string }> = [
   { id: 'slips', label: 'Slips' },
+  { id: 'analysis', label: 'My Analysis' },
   { id: 'teams', label: 'Favorites & Red-Flags' },
   { id: 'autorun', label: 'Auto-Run Time' },
   { id: 'bankroll', label: 'Bankroll & Calendars' },

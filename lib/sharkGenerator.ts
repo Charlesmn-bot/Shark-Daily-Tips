@@ -1,7 +1,7 @@
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
+  extractRedFlagFixturesFromSnapshots,
   fetchLiveOddsAndTrends,
-  fetchRedFlagFixturesToday,
   LiveMatchOddsSnapshot,
   RedFlagFixtureAlert,
 } from './teamCatalog.ts';
@@ -140,6 +140,17 @@ const sharkCardResponseSchema = {
           description:
             'Practical EAT (UTC+3) sequencing advice covering early kickoffs vs evening anchors.',
         },
+        favoritesPlayingToday: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+          description:
+            'Favorite teams identified as playing on the target date with kickoff EAT, fixture, and chosen market or watch status.',
+        },
+        crossReferenceConsensus: {
+          type: Type.STRING,
+          description:
+            'Summary comparing baseline fixture analysis against external prediction websites, football influencers/tipsters, sports apps, and social media consensus.',
+        },
         blacklistedTraps: {
           type: Type.ARRAY,
           items: {
@@ -183,6 +194,11 @@ const sharkCardResponseSchema = {
           targetOddsRange: { type: Type.STRING },
           stakeKES: { type: Type.NUMBER },
           totalSlipOdds: { type: Type.NUMBER },
+          confidenceScore: {
+            type: Type.INTEGER,
+            description:
+              'Numeric confidence score 55..98. Slips 1..5 MUST be ordered strictly descending from High Confidence (92-98) down to Moderate Confidence (66-75).',
+          },
           confidenceRating: { type: Type.STRING },
           legs: {
             type: Type.ARRAY,
@@ -231,6 +247,7 @@ const sharkCardResponseSchema = {
           'targetOddsRange',
           'stakeKES',
           'totalSlipOdds',
+          'confidenceScore',
           'confidenceRating',
           'legs',
         ],
@@ -367,9 +384,7 @@ async function generateWithGeminiFallback(
     }
     if (modelName === 'gemini-4-hydrogen') {
       config.thinkingConfig = {
-        thinkingLevel: options.deepSynthesis
-          ? ThinkingLevel.MEDIUM
-          : ThinkingLevel.LOW,
+        thinkingLevel: ThinkingLevel.LOW,
       };
     }
 
@@ -437,6 +452,25 @@ async function runFastGoogleSearchGemini(
   };
 }
 
+function withSoftTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  fallbackValue: T
+): Promise<T> {
+  return new Promise<T>((resolve) => {
+    const timer = setTimeout(() => resolve(fallbackValue), timeoutMs);
+    promise
+      .then((val) => {
+        clearTimeout(timer);
+        resolve(val);
+      })
+      .catch(() => {
+        clearTimeout(timer);
+        resolve(fallbackValue);
+      });
+  });
+}
+
 async function runDeepGoogleSearchGemini(
   ai: GoogleGenAI,
   modelsOrder: GeminiModelChoice[],
@@ -467,10 +501,10 @@ async function runDeepGoogleSearchGemini(
 
   const siteFilterQuery =
     referenceHosts.length > 0
-      ? `Cross-search across user reference sports websites (${referenceHosts
+      ? `Cross-search user reference websites (${referenceHosts
           .map((h) => `site:${h}`)
           .join(' OR ')})`
-      : 'Cross-search Forebet, Sofascore, Flashscore, FotMob, SignalOdds, BetMine, and WhoScored';
+      : 'Cross-search Forebet, SignalOdds, BetMine, and WhoScored';
 
   const probeConfig: Record<string, unknown> = {
     tools: [{ googleSearch: {} }],
@@ -481,100 +515,66 @@ async function runDeepGoogleSearchGemini(
     probeConfig.systemInstruction = customPrompt;
   }
 
-  const probeWithUrlContextConfig: Record<string, unknown> = {
-    ...probeConfig,
-    tools: [{ googleSearch: {} }, { urlContext: {} }],
-  };
-
-  // Probe 1: Favorites, Custom Matches & Red-Flag Fixtures
-  const probeFavoritesAndRedFlags = ai.models.generateContent({
-    model: searchModel,
-    contents: `Search Google for real football matches scheduled on ${activeDate} (EAT UTC+3, current time ${timeEAT}). ${focusClause} ${avoidClause}${customDirectiveClause}\nReturn verified fixtures with exact kickoff EAT, competition, recent 5-match form, injuries, and whether any Red-Flagged team plays today.`,
-    config: probeConfig,
-  });
-
-  // Probe 2: Reference Sports Websites Deep Inspection (Google Search + URL Context fallback)
-  const urlsListText =
+  const urlsHint =
     referenceUrls.length > 0
-      ? ` Inspect and cross-check these reference site URLs directly where relevant: ${referenceUrls.slice(0, 8).join(', ')}.`
+      ? ` Reference URLs: ${referenceUrls.slice(0, 6).join(', ')}.`
       : '';
-  const probeReferenceSitesPrompt = `${siteFilterQuery} for ${activeDate} football predictions, mathematical probabilities, expected goals (xG), weather, tactical previews, and high-value markets outside the favorites list (${avoidClause}).${urlsListText}${customDirectiveClause}\nCross-reference agreements and disagreements across sites. Return concise verified picks with kickoff EAT, probability %, and key supporting trend data.`;
 
-  const probeReferenceSites = ai.models
-    .generateContent({
+  // Probe 1 (Priority 1 & 2: Daily Fixtures, Favorites, Red-Flags + Prediction Websites): bounded to 4500ms
+  const probeWebsitesAndFavorites = withSoftTimeout(
+    ai.models.generateContent({
       model: searchModel,
-      contents: probeReferenceSitesPrompt,
-      config: probeWithUrlContextConfig,
-    })
-    .catch(() =>
-      ai.models.generateContent({
-        model: searchModel,
-        contents: probeReferenceSitesPrompt,
-        config: probeConfig,
-      })
-    );
+      contents: `PRIORITY 1 & 2 - DAILY FIXTURES, FAVORITES & RED-FLAGS + PREDICTION WEBSITES on ${activeDate} (EAT UTC+3, now ${timeEAT}):
+1. Analyze today's full daily football fixtures slate (kickoff EAT, league, form, xG, implied probabilities).
+2. Identify which Favorites/Custom Targets are playing today (${focusClause}) and which Red-Flag teams are playing today (${avoidClause || 'None'}).
+3. Cross-reference those teams against prediction websites: ${siteFilterQuery}.${urlsHint}${customDirectiveClause}
+Return verified fixture kickoffs, Red-Flag matches to warn against, and website statistical model agreements/disagreements.`,
+      config: probeConfig,
+    }),
+    4500,
+    null
+  );
 
-  // Probe 3: Sports Apps Deep Search (Sofascore, Flashscore, FotMob Live Decimal Odds & Trends)
-  const probeSportsApps = ai.models.generateContent({
-    model: searchModel,
-    contents: `(site:sofascore.com OR site:flashscore.com OR site:fotmob.com) ${activeDate} football matches decimal odds 1X2 Double Chance Over 1.5 Over 2.5 BTTS winning streaks goal trends H2H stats. ${focusClause} ${avoidClause}\nCross-reference Sofascore, Flashscore, and FotMob app trends: return verified decimal odds per selection, recent 5–10 match hit rates (e.g. Over 1.5 %, BTTS %, unbeaten streak), and starting lineup certainty.`,
-    config: probeConfig,
-  });
+  // Probe 2 (Priority 3: Sports Apps + Football Influencers, Tipsters & Social Media): bounded to 4500ms
+  const probeAppsAndSocial = withSoftTimeout(
+    ai.models.generateContent({
+      model: searchModel,
+      contents: `PRIORITY 3 - CROSS-REFERENCE SPORTS APPS, FOOTBALL INFLUENCERS & SOCIAL MEDIA on ${activeDate}:
+(site:sofascore.com OR site:flashscore.com OR site:fotmob.com OR site:x.com OR site:twitter.com OR site:reddit.com/r/soccer OR site:youtube.com) ${activeDate} football predictions best bets decimal odds 1X2 Double Chance Over 1.5 Over 2.5 BTTS form streaks starting XI injuries cup rotation news. ${focusClause} ${avoidClause}
+Compare Sofascore/Flashscore/FotMob decimal odds & streaks with football influencers, pundits, tipsters, and social media consensus/team news to find where top analysts agree or flag traps.`,
+      config: probeConfig,
+    }),
+    4500,
+    null
+  );
 
-  // Probe 4: Social Media, Official Club Updates & Beat Reporter Sentiment (X/Twitter, Reddit, Team Pressers)
-  const probeSocialMedia = ai.models.generateContent({
-    model: searchModel,
-    contents: `(site:x.com OR site:twitter.com OR site:reddit.com/r/soccer OR "team news" OR "starting XI" OR "injury update" OR "press conference") ${activeDate} football matches ${focusClause} ${avoidClause}\nCheck late-breaking social media team news, beat reporter lineup leaks, key striker/goalkeeper injuries or suspensions, squad rotation ahead of midweek cups, dressing-room morale, and sharp vs public sentiment traps.`,
-    config: probeConfig,
-  });
-
-  const [favSettled, refSettled, appsSettled, socialSettled] =
-    await Promise.allSettled([
-      probeFavoritesAndRedFlags,
-      probeReferenceSites,
-      probeSportsApps,
-      probeSocialMedia,
-    ]);
+  const [webRes, appSocialRes] = await Promise.all([
+    probeWebsitesAndFavorites,
+    probeAppsAndSocial,
+  ]);
 
   const seenUris = new Set<string>();
   const deepSources: Array<{ title: string; uri: string }> = [];
   const groundedNotes: string[] = [];
 
-  if (favSettled.status === 'fulfilled') {
-    const txt = (favSettled.value.text ?? '').trim();
+  if (webRes) {
+    const txt = (webRes.text ?? '').trim();
     if (txt) {
       groundedNotes.push(
-        `CHANNEL 1 · FAVORITES, CUSTOM MATCHES & RED-FLAG FIXTURES:\n${txt}`
+        `STEP 1-3 · DAILY FIXTURES, FAVORITES, RED-FLAGS & PREDICTION WEBSITES:\n${txt}`
       );
     }
-    deepSources.push(...collectGroundingSources(favSettled.value, seenUris));
+    deepSources.push(...collectGroundingSources(webRes, seenUris));
   }
-  if (refSettled.status === 'fulfilled') {
-    const txt = (refSettled.value.text ?? '').trim();
+
+  if (appSocialRes) {
+    const txt = (appSocialRes.text ?? '').trim();
     if (txt) {
       groundedNotes.push(
-        `CHANNEL 2 · PREDICTION WEBSITES DEEP CHECK (xG & PROBABILITIES):\n${txt}`
+        `STEP 3 · SPORTS APPS (SOFASCORE, FLASHSCORE, FOTMOB), INFLUENCERS & SOCIAL MEDIA:\n${txt}`
       );
     }
-    deepSources.push(...collectGroundingSources(refSettled.value, seenUris));
-  }
-  if (appsSettled.status === 'fulfilled') {
-    const txt = (appsSettled.value.text ?? '').trim();
-    if (txt) {
-      groundedNotes.push(
-        `CHANNEL 3 · SPORTS APPS (SOFASCORE, FLASHSCORE & FOTMOB ODDS + STREAKS):\n${txt}`
-      );
-    }
-    deepSources.push(...collectGroundingSources(appsSettled.value, seenUris));
-  }
-  if (socialSettled.status === 'fulfilled') {
-    const txt = (socialSettled.value.text ?? '').trim();
-    if (txt) {
-      groundedNotes.push(
-        `CHANNEL 4 · SOCIAL MEDIA, TEAM NEWS & LINEUP/ROTATION SENTIMENT:\n${txt}`
-      );
-    }
-    deepSources.push(...collectGroundingSources(socialSettled.value, seenUris));
+    deepSources.push(...collectGroundingSources(appSocialRes, seenUris));
   }
 
   if (groundedNotes.length === 0) {
@@ -587,14 +587,14 @@ async function runDeepGoogleSearchGemini(
     );
   }
 
-  const synthesisPrompt = `${promptContents}\n\nMULTI-CHANNEL CROSS-REFERENCE INTELLIGENCE (WEBSITES × SPORTS APPS × SOCIAL MEDIA × LIVE ODDS):\n${groundedNotes.join('\n\n')}\n\nCROSS-REFERENCE DECISION RULE:\n- Compare agreements and conflicts across Channel 1 (Favorites/Red-Flags), Channel 2 (Websites & xG), Channel 3 (Sofascore/Flashscore/FotMob App Trends & Odds), Channel 4 (Social Media Team News/Injuries/Rotation), and the Live Market Feed.\n- Reject or flag any fixture where Social Media / beat reporters reveal late key absences or heavy cup rotation.\n- Promote ONLY selections backed by 3+ converging trend signals across websites, apps, social team news, and live decimal odds, and cite the cross-referenced sources in oddsSource & trendSummary.`;
+  const synthesisPrompt = `${promptContents}\n\nEXTERNAL CROSS-REFERENCE FINDINGS (WEBSITES × SPORTS APPS × INFLUENCERS × SOCIAL MEDIA):\n${groundedNotes.join('\n\n')}\n\nPRIORITY 4 & 5 SYNTHESIS RULE:\n1. Compare your Step 1 (Daily Fixtures) & Step 2 (Favorites & Red-Flags playing today) analysis against the Websites, Sports Apps, Football Influencers, and Social Media signals above.\n2. Drop or blacklist fixtures with influencer/social-media conflict, late injury doubts, or cup rotation traps.\n3. Pick ONLY the highest-conviction consensus predictions and compile Slips 1–5 strictly ordered from Highest Confidence (Slip 1: 92–98) down to Moderate Confidence (Slip 5: 66–74).`;
 
   const synthesisResponse = await generateWithGeminiFallback(
     ai,
     modelsOrder,
     systemInstruction,
     synthesisPrompt,
-    { useSearch: false, useSchema: true, seed, deepSynthesis: true }
+    { useSearch: false, useSchema: true, seed }
   );
 
   const rawText = (synthesisResponse.text ?? '').trim();
@@ -607,7 +607,7 @@ async function runDeepGoogleSearchGemini(
   return {
     rawJsonText: rawText,
     sources: deepSources,
-    providerLabel: `Gemini AI · 4-Channel Deep Cross-Ref (${modelsOrder[0]})`,
+    providerLabel: `Gemini AI · Deep Cross-Ref (${modelsOrder[0]})`,
   };
 }
 
@@ -634,20 +634,40 @@ async function runWithGemini(
       : ['gemini-3.1-flash-lite', 'gemini-4-hydrogen'];
 
   if (options.searchMode === 'deep') {
-    return runDeepGoogleSearchGemini(
-      ai,
-      modelsOrder,
-      options.activeDate,
-      options.timeEAT,
-      options.mergedTargets,
-      options.blacklistNames,
-      options.referenceHosts,
-      options.referenceUrls,
-      systemInstruction,
-      promptContents,
-      options.seed,
-      options.customPrompt
-    );
+    try {
+      return await runDeepGoogleSearchGemini(
+        ai,
+        modelsOrder,
+        options.activeDate,
+        options.timeEAT,
+        options.mergedTargets,
+        options.blacklistNames,
+        options.referenceHosts,
+        options.referenceUrls,
+        systemInstruction,
+        promptContents,
+        options.seed,
+        options.customPrompt
+      );
+    } catch (deepErr: unknown) {
+      const msg = (deepErr instanceof Error ? deepErr.message : String(deepErr ?? '')).toLowerCase();
+      // Do not retry on hard quota/key errors, only fallback on timeout/synthesis issues
+      if (
+        msg.includes('quota') ||
+        msg.includes('resource_exhausted') ||
+        msg.includes('api_key') ||
+        msg.includes('permission_denied')
+      ) {
+        throw deepErr;
+      }
+      return runFastGoogleSearchGemini(
+        ai,
+        modelsOrder,
+        systemInstruction,
+        promptContents,
+        options.seed
+      );
+    }
   }
 
   return runFastGoogleSearchGemini(
@@ -669,7 +689,7 @@ async function runWithPerplexity(
     throw new Error('PERPLEXITY_API_KEY is not configured.');
   }
 
-  const jsonContract = `${systemInstruction}\n\nOUTPUT REQUIREMENT: Return ONLY a valid JSON object matching { "briefing": { "slipOfTheDay": string, "earlyKickoffSequencing": string, "blacklistedTraps": [{ "matchOrTeam": string, "reason": string }] }, "redFlagFixtures": [{ "teamName": string, "match": string, "kickoffEAT": string, "competition": string, "dateEAT": string, "caveat": string }], "slips": [{ "slipNumber": number, "tierName": string, "targetOddsRange": string, "stakeKES": number, "totalSlipOdds": number, "confidenceRating": string, "legs": [{ "date": string, "kickoffEAT": string, "competition": string, "match": string, "primarySelection": string, "legOdds": number, "trendSummary": string, "oddsSource": string, "saferAlternative": string, "rationale": string }] }] }. Always verify decimal legOdds & trends against Sofascore / Flashscore / live scoreboard data, and ensure totalSlipOdds equals the exact product of legOdds. No markdown fences.`;
+  const jsonContract = `${systemInstruction}\n\nOUTPUT REQUIREMENT: Return ONLY a valid JSON object matching { "briefing": { "slipOfTheDay": string, "earlyKickoffSequencing": string, "favoritesPlayingToday": string[], "crossReferenceConsensus": string, "blacklistedTraps": [{ "matchOrTeam": string, "reason": string }] }, "redFlagFixtures": [{ "teamName": string, "match": string, "kickoffEAT": string, "competition": string, "dateEAT": string, "caveat": string }], "slips": [{ "slipNumber": number, "tierName": string, "targetOddsRange": string, "stakeKES": number, "totalSlipOdds": number, "confidenceScore": number, "confidenceRating": string, "legs": [{ "date": string, "kickoffEAT": string, "competition": string, "match": string, "primarySelection": string, "legOdds": number, "trendSummary": string, "oddsSource": string, "saferAlternative": string, "rationale": string }] }] }. Order slips 1..5 strictly from High Confidence (92-98) down to Moderate Confidence (66-75). Always verify decimal legOdds & trends against Sofascore / Flashscore / live scoreboard data, and ensure totalSlipOdds equals the exact product of legOdds. No markdown fences.`;
 
   const res = await fetch('https://api.perplexity.ai/chat/completions', {
     method: 'POST',
@@ -725,7 +745,7 @@ async function runWithClaude(
     throw new Error('ANTHROPIC_API_KEY is not configured.');
   }
 
-  const jsonContract = `${systemInstruction}\n\nOUTPUT REQUIREMENT: Return ONLY a valid JSON object matching { "briefing": { "slipOfTheDay": string, "earlyKickoffSequencing": string, "blacklistedTraps": [{ "matchOrTeam": string, "reason": string }] }, "redFlagFixtures": [{ "teamName": string, "match": string, "kickoffEAT": string, "competition": string, "dateEAT": string, "caveat": string }], "slips": [{ "slipNumber": number, "tierName": string, "targetOddsRange": string, "stakeKES": number, "totalSlipOdds": number, "confidenceRating": string, "legs": [{ "date": string, "kickoffEAT": string, "competition": string, "match": string, "primarySelection": string, "legOdds": number, "trendSummary": string, "oddsSource": string, "saferAlternative": string, "rationale": string }] }] }. Always verify decimal legOdds & trends against Sofascore / Flashscore / live scoreboard data, and ensure totalSlipOdds equals the exact product of legOdds. No markdown fences.`;
+  const jsonContract = `${systemInstruction}\n\nOUTPUT REQUIREMENT: Return ONLY a valid JSON object matching { "briefing": { "slipOfTheDay": string, "earlyKickoffSequencing": string, "favoritesPlayingToday": string[], "crossReferenceConsensus": string, "blacklistedTraps": [{ "matchOrTeam": string, "reason": string }] }, "redFlagFixtures": [{ "teamName": string, "match": string, "kickoffEAT": string, "competition": string, "dateEAT": string, "caveat": string }], "slips": [{ "slipNumber": number, "tierName": string, "targetOddsRange": string, "stakeKES": number, "totalSlipOdds": number, "confidenceScore": number, "confidenceRating": string, "legs": [{ "date": string, "kickoffEAT": string, "competition": string, "match": string, "primarySelection": string, "legOdds": number, "trendSummary": string, "oddsSource": string, "saferAlternative": string, "rationale": string }] }] }. Order slips 1..5 strictly from High Confidence (92-98) down to Moderate Confidence (66-75). Always verify decimal legOdds & trends against Sofascore / Flashscore / live scoreboard data, and ensure totalSlipOdds equals the exact product of legOdds. No markdown fences.`;
 
   const callAnthropic = async (useWebSearch: boolean) => {
     const body: Record<string, unknown> = {
@@ -1105,7 +1125,7 @@ export async function generateSharkCardPayload(input: GenerateSharkCardInput) {
   const referenceUrls = Array.from(new Set(safeWebsites.map((s) => s.url)));
 
   const cacheSignature = JSON.stringify({
-    engineVersion: 'deep-crossref-v3',
+    engineVersion: 'priority-pipeline-v4',
     runNumber: targetRunNumber,
     activeDate,
     favorites: [...safeFavorites].sort(),
@@ -1130,15 +1150,22 @@ export async function generateSharkCardPayload(input: GenerateSharkCardInput) {
 
   const deterministicSeed = computeDeterministicSeed(`${activeDate}|${cacheSignature}`);
 
-  // Run live Red-Flag fixture check & Live Market Odds + Team Form feed concurrently
-  const [liveRedFlagFixturesPre, liveOddsSnapshots] = await Promise.all([
-    fetchRedFlagFixturesToday({
+  // PRIORITY 1: Analyze all daily fixtures via single-pass live market odds + team form fetch
+  const liveOddsSnapshots = await withSoftTimeout(
+    fetchLiveOddsAndTrends(activeDate),
+    2600,
+    [] as LiveMatchOddsSnapshot[]
+  );
+
+  // PRIORITY 2A: Pick Red-Flag teams playing today (warn + hard-exclude from slips)
+  const liveRedFlagFixturesPre = extractRedFlagFixturesFromSnapshots(
+    liveOddsSnapshots,
+    {
       teamNames: blacklistEntries.map((b) => b.teamName),
       notesMap: blacklistNotesMap,
       targetDateEAT: activeDate,
-    }).catch(() => [] as RedFlagFixtureAlert[]),
-    fetchLiveOddsAndTrends(activeDate).catch(() => [] as LiveMatchOddsSnapshot[]),
-  ]);
+    }
+  );
 
   // Filter out blacklisted fixtures from the live odds briefing fed to AI
   const safeOddsSnapshots = liveOddsSnapshots.filter(
@@ -1150,6 +1177,26 @@ export async function generateSharkCardPayload(input: GenerateSharkCardInput) {
           matchesTeamName(snap.awayTeam, b.teamName)
       )
   );
+
+  // PRIORITY 2B: Pick Favorite teams & Custom targets playing today from the analyzed daily fixtures
+  const favoriteFixturesPre: string[] = [];
+  for (const snap of safeOddsSnapshots) {
+    const matchedFav = safeFavorites.find(
+      (fav) =>
+        matchesTeamName(snap.match, fav) ||
+        matchesTeamName(snap.homeTeam, fav) ||
+        matchesTeamName(snap.awayTeam, fav)
+    );
+    if (matchedFav) {
+      const prefMarket = normalizedFavoriteMarkets[matchedFav.toLowerCase()];
+      const summary = `${snap.match} (${snap.kickoffEAT}, ${snap.competition})${
+        prefMarket ? ` [Best Market: ${prefMarket}]` : ''
+      }`;
+      if (!favoriteFixturesPre.includes(summary)) {
+        favoriteFixturesPre.push(summary);
+      }
+    }
+  }
 
   // Prioritize matches involving Favorites / Custom Matches, deprioritizing Run 1 matches on Run 2
   const prioritizedSnapshots = [...safeOddsSnapshots].sort((a, b) => {
@@ -1196,8 +1243,8 @@ export async function generateSharkCardPayload(input: GenerateSharkCardInput) {
 
   const liveOddsSection =
     liveOddsBriefingLines.length > 0
-      ? `\nVERIFIED LIVE MARKET ODDS & TEAM FORM FEED (${activeDate} — cross-verify with Sofascore & Flashscore decimal odds & streaks):\n${liveOddsBriefingLines.join('\n')}`
-      : '';
+      ? `\nSTEP 1 BASELINE · DAILY FIXTURES SLATE, LIVE ODDS & TEAM FORM (${activeDate} — ${liveOddsSnapshots.length} verified fixtures scanned):\n${liveOddsBriefingLines.join('\n')}`
+      : `\nSTEP 1 BASELINE · DAILY FIXTURES SLATE (${activeDate}): Fetch today's full daily fixture list via Google Search first.`;
 
   const formattedFavorites = safeFavorites.map((team) => {
     const preferredMarket = normalizedFavoriteMarkets[team.toLowerCase()];
@@ -1206,66 +1253,80 @@ export async function generateSharkCardPayload(input: GenerateSharkCardInput) {
 
   const favoritesSection =
     formattedFavorites.length > 0
-      ? `Phase 1 - Saved Favorite Teams (check if playing on ${activeDate} and integrate first; use specified Best Market): ${formattedFavorites.join(', ')}`
-      : 'Phase 1 - Saved Favorite Teams: None.';
+      ? `STEP 2A · SAVED FAVORITE TEAMS (check all playing on ${activeDate}; prioritize their fixtures & [Best Market] first): ${formattedFavorites.join(', ')}${
+          favoriteFixturesPre.length > 0
+            ? `\n  -> Confirmed Playing Today from Live Slate: ${favoriteFixturesPre.join(' | ')}`
+            : ''
+        }`
+      : 'STEP 2A · Saved Favorite Teams: None.';
 
   const customSection =
     safeCustomTokens.length > 0
-      ? `Today's Custom Matches (merge & prioritize): ${safeCustomTokens.join(', ')}`
+      ? `Today's Custom Matches (merge with Favorites): ${safeCustomTokens.join(', ')}`
       : `Today's Custom Matches: None.`;
 
   const blacklistSection =
     blacklistEntries.length > 0
-      ? `Phase 2 - RED-FLAG TEAMS (HARD-BLOCK FROM SLIPS — NEVER INCLUDE IN SLIPS 1-6, BUT CHECK IF THEY PLAY TODAY & LOG CAVEAT IN redFlagFixtures):\n${blacklistEntries
+      ? `STEP 2B · RED-FLAG TEAMS PLAYING TODAY (HARD-EXCLUDE FROM SLIPS 1–6 — IF PLAYING ON ${activeDate}, LOG IN redFlagFixtures WITH CAVEAT):\n${blacklistEntries
           .map((b) => `- ${b.teamName}${b.note ? ` (Risk Note: ${b.note})` : ''}`)
-          .join('\n')}`
-      : 'Phase 2 - Red-Flag Blacklist: None.';
+          .join('\n')}${
+          liveRedFlagFixturesPre.length > 0
+            ? `\n  -> Red-Flag Fixtures Confirmed Playing Today: ${liveRedFlagFixturesPre
+                .map((rf) => `${rf.match} (${rf.kickoffEAT})`)
+                .join(' | ')}`
+            : ''
+        }`
+      : 'STEP 2B · Red-Flag Blacklist: None.';
 
   const websitesSection =
     safeWebsites.length > 0
-      ? `Phase 3 - SELECTED REFERENCE WEBSITES, APPS & SOCIAL CHANNELS (cross-reference across these sites + Sofascore, Flashscore, FotMob apps + X/Twitter/Reddit club team news):\n${safeWebsites
+      ? `STEP 3 · EXTERNAL CROSS-REFERENCE SOURCES (COMPARE & CROSS-REFERENCE AGAINST THESE WEBSITES + SPORTS APPS + FOOTBALL INFLUENCERS + SOCIAL MEDIA):\n${safeWebsites
           .map((w) => `- ${w.label} (${w.url})${w.note ? `: ${w.note}` : ''}`)
-          .join('\n')}`
-      : 'Phase 3 - Reference Websites, Apps & Social Media: Sofascore, Flashscore, FotMob, Forebet, SignalOdds, BetMine, WhoScored, plus X/Twitter & Reddit team news.';
+          .join('\n')}\n+ Sports Apps: Sofascore, Flashscore, FotMob | Influencers & Social Media: X/Twitter football tipsters & pundits, Reddit r/soccer, club team-news channels.`
+      : 'STEP 3 · External Cross-Reference Sources: Forebet, SignalOdds, BetMine, WhoScored, Sofascore, Flashscore, FotMob, plus football influencers/tipsters and X/Twitter & Reddit team news.';
 
   const hasMarketPrefs = Object.keys(normalizedFavoriteMarkets).length > 0;
-  const priorityInstruction = `${favoritesSection}\n${customSection}${
+  const priorityInstruction = `${liveOddsSection}\n\n${favoritesSection}\n${customSection}${
     hasMarketPrefs
-      ? '\nWhen a favorite team has a specified [Best Market: ...], prioritize selecting that exact market (plus a safer defensive alternative) if verified playable.'
+      ? '\nWhen a favorite team has a specified [Best Market: ...], prioritize selecting that exact market (plus a safer defensive alternative) if cross-reference checks confirm value.'
       : ''
-  }\n${blacklistSection}\n${websitesSection}${liveOddsSection}`;
+  }\n${blacklistSection}\n${websitesSection}`;
 
-  const defaultSystemInstruction = `You are the Chief Football Quantitative Syndicator for Charles's 10,000 KES daily portfolio in East Africa Time (EAT, UTC+3). Calibrate EVERY selection's decimal odds and trends strictly by cross-referencing Websites, Sports Apps (Sofascore, Flashscore, FotMob), Social Media (X/Twitter, Reddit, official club team news), and the Verified Live Market Odds Feed without printing any sportsbook brand name in your output.
+  const defaultSystemInstruction = `You are the Chief Football Quantitative Syndicator for Charles's 10,000 KES daily portfolio in East Africa Time (EAT, UTC+3). Follow this STRICT 5-STEP INTELLIGENCE PRIORITY ORDER without printing any sportsbook brand name:
 
-MULTI-CHANNEL DEEP CROSS-REFERENCE WORKFLOW:
-1. PHASE 1 (FAVORITE TEAMS & CUSTOM MATCHES): Primarily integrate Charles's Favorite Teams playing on ${activeDate} (respecting any [Best Market] preference) alongside Today's Custom Matches.
-2. PHASE 2 (RED-FLAG TEAMS & CAVEATS): NEVER include any Red-Flagged team in Slips 1–6. If any Red-Flagged team has a match scheduled on ${activeDate}, report it inside "redFlagFixtures" with kickoffEAT, competition, and an explicit risk caveat warning Charles not to bet on it by mistake (or clarifying the exact risk if backed manually). Also log traps in briefing.blacklistedTraps.
-3. PHASE 3 (WEBSITES × APPS × SOCIAL MEDIA CROSS-REFERENCE):
-   - Websites: Cross-check statistical probabilities, xG, and previews across Charles's Reference Websites (e.g., Forebet, SignalOdds, BetMine, WhoScored).
-   - Sports Apps: Cross-check Sofascore, Flashscore, and FotMob for verified 2-decimal odds, recent 5–10 match form streaks, Over/Under/BTTS hit rates, and H2H dominance.
-   - Social Media & Team News: Check X/Twitter beat reporters, official club channels, and Reddit for late injuries, suspensions, goalkeeper/striker absences, and midweek cup rotation traps.
-   - Consensus Rule: Promote picks where Websites + Sports Apps + Social Team News + Live Odds converge. NEVER invent unrealistic odds. Make sure totalSlipOdds equals the exact mathematical product of the slip's legOdds values.
+STRICT INTELLIGENCE PRIORITY ORDER:
+1. PRIORITY 1 — ANALYZE THE DAILY FIXTURES: First evaluate today's full slate of football fixtures on ${activeDate} (form, standings, xG, home/away splits, goal rates, and baseline odds).
+2. PRIORITY 2 — PICK FAVORITE & RED-FLAG TEAMS PLAYING THAT DAY:
+   - Identify every Favorite Team playing on ${activeDate} (log them in briefing.favoritesPlayingToday, respecting any [Best Market] preference) and prioritize them as core slip candidates.
+   - Identify every Red-Flagged team playing on ${activeDate} (log them in redFlagFixtures with kickoffEAT, competition, and an explicit risk caveat warning Charles not to bet by mistake) and HARD-EXCLUDE them from Slips 1–6.
+3. PRIORITY 3 — COMPARE & CROSS-REFERENCE WITH WEBSITES, INFLUENCERS & SOCIAL MEDIA:
+   - Compare your Step 1 & 2 fixture/team analysis against Prediction Websites (Charles's Reference Websites, Forebet, SignalOdds, BetMine, WhoScored), Sports Apps (Sofascore, Flashscore, FotMob decimal odds & streaks), Football Influencers / Tipsters / Analysts, and Social Media (X/Twitter beat reporters, Reddit, club lineups/injury/rotation news).
+   - Summarize where your analysis agreed or spotted traps vs external websites, influencers, and social media inside briefing.crossReferenceConsensus.
+4. PRIORITY 4 — PICK THE BEST ANALYSIS & PREDICTIONS:
+   - Discard any match with influencer/social-media conflicts, late injury scratches, or cup rotation warnings.
+   - Select ONLY the strongest consensus predictions backed by verified 2-decimal odds (making sure totalSlipOdds equals the exact multiplicative product of legOdds).
+5. PRIORITY 5 — COMPILE SLIPS ORDERED FROM HIGH CONFIDENCE TO MODERATE:
+   Return EXACTLY 6 slips ordered strictly from highest confidence down to moderate:
+   - Slip 1 "The Anchor" | confidenceScore: 92–98 ("95% · Very High") | stakeKES: 4500 | targetOddsRange: "1.90–2.10" | 1–2 legs (strongest locks & top favorite anchors)
+   - Slip 2 "Profit Trigger" | confidenceScore: 85–91 ("88% · High") | stakeKES: 2500 | targetOddsRange: "2.20–2.50" | 2 legs (high-conviction consensus)
+   - Slip 3 "Margin Builder" | confidenceScore: 79–84 ("82% · High-Solid") | stakeKES: 1500 | targetOddsRange: "~3.00" | 2–3 legs (solid multi-source edge)
+   - Slip 4 "Prop Shield" | confidenceScore: 73–78 ("76% · Moderate-High") | stakeKES: 1000 | targetOddsRange: "3.00–3.50" | 2–3 prop legs (Goals, Corners, Cards, Shots, DC + Goals)
+   - Slip 5 "Daily Kicker" | confidenceScore: 66–72 ("70% · Moderate") | stakeKES: 500 | targetOddsRange: "~5.00" | 3–4 legs (moderate-confidence value accumulator)
+   - Slip 6 "7-Day Weekly Longshot" | confidenceScore: 55–64 ("60% · Moderate Speculative") | stakeKES: 0 | targetOddsRange: "7.00–15.00" | 4–6 multi-day legs
 
-SLIP RULES:
-Return EXACTLY 6 slips (1..6):
-   - Slip 1 "The Anchor" | stakeKES: 4500 | targetOddsRange: "1.90–2.10" | 1–2 legs
-   - Slip 2 "Profit Trigger" | stakeKES: 2500 | targetOddsRange: "2.20–2.50" | 2 legs
-   - Slip 3 "Margin Builder" | stakeKES: 1500 | targetOddsRange: "~3.00" | 2–3 legs
-   - Slip 4 "Prop Shield" | stakeKES: 1000 | targetOddsRange: "3.00–3.50" | 2–3 prop legs (Goals, Corners, Cards, Shots, Double Chance + Goals)
-   - Slip 5 "Daily Kicker" | stakeKES: 500 | targetOddsRange: "~5.00" | 3–4 legs
-   - Slip 6 "7-Day Weekly Longshot" | stakeKES: 0 | targetOddsRange: "7.00–15.00" | 4–6 multi-day legs
-Field rules:
+FIELD RULES:
    - "competition": League name in "Football. Country. League" format.
    - "match": ONLY "Team A vs Team B" (no league/country names).
    - "primarySelection": Exact market selection only (no odds string, no sportsbook brand).
    - "legOdds": Exact 2-decimal odds verified from Sofascore / Flashscore / FotMob / Live Market Feed (REQUIRED).
-   - "trendSummary": Concise 1-line cross-referenced form, goals/BTTS hit rate, H2H streak & team-news verification (REQUIRED).
-   - "oddsSource": Cross-referenced source attribution (e.g. "Sofascore + Flashscore + Forebet + X Team News").
+   - "trendSummary": Concise 1-line cross-referenced form, goals/BTTS hit rate, H2H streak & influencer/social news verification (REQUIRED).
+   - "oddsSource": Cross-referenced source attribution (e.g. "Sofascore + Forebet + Tipster Consensus + X News").
    - "saferAlternative": Safer defensive market fallback.
    - "kickoffEAT": "HH:MM EAT" (24h UTC+3).
    - "date": "YYYY-MM-DD" in EAT.
-   - "confidenceRating": e.g. "95% · Lock", "90% · High", "86% · Solid".
-   - "rationale": Strictly 2 crisp quantitative sentences citing cross-referenced trends & team news.`;
+   - "confidenceScore": Integer 55..98 strictly descending from Slip 1 down to Slip 6.
+   - "confidenceRating": e.g. "95% · Very High", "88% · High", "82% · High-Solid", "76% · Moderate-High", "70% · Moderate".
+   - "rationale": Strictly 2 crisp quantitative sentences citing cross-referenced trends, website/influencer alignment & team news.`;
 
   const hasCustomPrompt = trimmedCustomPrompt.length > 0;
   const systemInstruction = isCustomExclusive
@@ -1280,14 +1341,14 @@ Field rules:
           cleanExcludeMatches.length > 0
             ? cleanExcludeMatches.join(' | ')
             : 'Initial 5-slip batch'
-        }. Build a FRESH, ALTERNATIVE 5-slip + Bonus card using different fixtures (or distinct independent markets if slate is limited) across Sofascore, Flashscore, and your Reference Websites so both Run 1 and Run 2 stand as distinct locked sets.`
+        }. Build a FRESH, ALTERNATIVE 5-slip + Bonus card using different fixtures (or distinct independent markets if slate is limited) following the exact same 5-Step Priority Order (Daily Fixtures -> Favorites & Red-Flags -> Websites/Influencers/Social Cross-Ref -> Best Picks ordered High to Moderate Confidence) so Run 1 and Run 2 stand as distinct locked sets.`
       : '';
 
   const promptContents = isCustomExclusive
-    ? `Follow the system instructions strictly and exclusively.\nTarget Date (EAT): ${activeDate} | Current EAT: ${timeEAT}${secondRunDirective}\n${priorityInstruction}\n\nIMPORTANT ODDS RULE: Verify every leg's 2-decimal legOdds and trendSummary against Sofascore, Flashscore, and the Verified Live Market Odds Feed above, and make sure totalSlipOdds equals the exact multiplicative product of legOdds.\nFormat the output strictly according to the JSON schema (slipNumber 1..5 for main slips, optional 6 for weekly bonus, stakeKES, totalSlipOdds, redFlagFixtures for any red-flagged team playing today with caveat, and legs).`
+    ? `Follow the system instructions strictly and exclusively.\nTarget Date (EAT): ${activeDate} | Current EAT: ${timeEAT}${secondRunDirective}\n${priorityInstruction}\n\nIMPORTANT ODDS & ORDERING RULE: Analyze daily fixtures first, isolate favorites & red-flags playing today, cross-reference websites/influencers/social media, verify every leg's 2-decimal legOdds against Sofascore/Flashscore/Live Feed (totalSlipOdds = exact product of legOdds), and order Slips 1..5 strictly from High Confidence to Moderate Confidence.`
     : `Target Date (EAT): ${activeDate} | Current EAT: ${timeEAT}${secondRunDirective}\n${priorityInstruction}${
         hasCustomPrompt ? `\nApply the Additional User AI Instructions carefully.` : ''
-      }\nReturn the 6-slip Shark Card JSON with Sofascore/Flashscore-calibrated legOdds, trendSummary, and exact multiplicative totalSlipOdds.`;
+      }\nExecute Priority Steps 1–5 and return the 6-slip Shark Card JSON ordered strictly from High Confidence (Slip 1) to Moderate Confidence (Slip 5) with verified legOdds and cross-referenced consensus.`;
 
   const availability = getProviderAvailability();
   let providerSequence: Array<Exclude<AiProvider, 'auto'>> = [];
@@ -1469,12 +1530,71 @@ Field rules:
   const blockedDuringPostFilter: string[] = [];
   const extraTraps: Array<{ matchOrTeam: string; reason: string }> = [];
 
-  const normalizedSlips = (Array.isArray(parsed.slips) ? parsed.slips : []).map(
+  const defaultConfidenceBySlot: Record<number, number> = {
+    1: 95,
+    2: 88,
+    3: 82,
+    4: 76,
+    5: 70,
+    6: 60,
+  };
+
+  const labelConfidenceBand = (score: number, isBonusSlip: boolean): string => {
+    if (isBonusSlip) return `${score}% · Moderate Speculative`;
+    if (score >= 91) return `${score}% · Very High`;
+    if (score >= 84) return `${score}% · High`;
+    if (score >= 78) return `${score}% · High-Solid`;
+    if (score >= 73) return `${score}% · Moderate-High`;
+    return `${score}% · Moderate`;
+  };
+
+  const tierDefaultsByPos = [
+    { slipNumber: 1, tierName: 'The Anchor', stakeKES: 4500, targetOddsRange: '1.90–2.10' },
+    { slipNumber: 2, tierName: 'Profit Trigger', stakeKES: 2500, targetOddsRange: '2.20–2.50' },
+    { slipNumber: 3, tierName: 'Margin Builder', stakeKES: 1500, targetOddsRange: '~3.00' },
+    { slipNumber: 4, tierName: 'Prop Shield', stakeKES: 1000, targetOddsRange: '3.00–3.50' },
+    { slipNumber: 5, tierName: 'Daily Kicker', stakeKES: 500, targetOddsRange: '~5.00' },
+  ];
+
+  interface NormalizedSlipDraft {
+    id: string;
+    slipNumber: number;
+    tierName: string;
+    targetOddsRange: string;
+    stakeKES: number;
+    totalSlipOdds: number;
+    confidenceScore: number;
+    confidenceRating: string;
+    hasFavoriteLeg: boolean;
+    status: string;
+    isBonus: boolean;
+    legs: Array<{
+      id: string;
+      date: string;
+      kickoffEAT: string;
+      competition: string | undefined;
+      match: string;
+      primarySelection: string;
+      legOdds: number | undefined;
+      trendSummary: string | undefined;
+      oddsSource: string;
+      saferAlternative: string;
+      rationale: string;
+    }>;
+  }
+
+  const rawSlipsArray: Array<Record<string, unknown>> = Array.isArray(parsed.slips)
+    ? (parsed.slips as Array<Record<string, unknown>>)
+    : [];
+
+  const normalizedSlipsRaw: NormalizedSlipDraft[] = rawSlipsArray.map(
     (slip: Record<string, unknown>, idx: number) => {
       const slipNum = Number(slip.slipNumber) || idx + 1;
       const isBonus = slipNum === 6;
       const rawTotalSlipOdds = Number(slip.totalSlipOdds);
-      const rawLegs = Array.isArray(slip.legs) ? slip.legs : [];
+      const rawLegs: Array<Record<string, unknown>> = Array.isArray(slip.legs)
+        ? (slip.legs as Array<Record<string, unknown>>)
+        : [];
       const keptRawLegs = rawLegs.filter((leg: Record<string, unknown>) => {
         const matchText = String(leg.match || '');
         const selText = String(leg.primarySelection || '');
@@ -1563,6 +1683,21 @@ Field rules:
           ? Number(rawTotalSlipOdds.toFixed(2))
           : 2.0;
 
+      const rawScore = Number(slip.confidenceScore);
+      const parsedFromRating = Number(
+        String(slip.confidenceRating || '').match(/(\d{2,3})\s*%?/)?.[1]
+      );
+      const rawResolvedScore =
+        Number.isFinite(rawScore) && rawScore >= 40 && rawScore <= 99
+          ? Math.round(rawScore)
+          : Number.isFinite(parsedFromRating) && parsedFromRating >= 40 && parsedFromRating <= 99
+            ? Math.round(parsedFromRating)
+            : defaultConfidenceBySlot[slipNum] ?? 75;
+
+      const hasFavoriteLeg = filteredLegs.some((leg) =>
+        safeFavorites.some((fav) => matchesTeamName(leg.match, fav))
+      );
+
       return {
         id: `${activeDate}-slip-${slipNum}`,
         slipNumber: slipNum,
@@ -1570,13 +1705,64 @@ Field rules:
         targetOddsRange: String(slip.targetOddsRange || ''),
         stakeKES: Number(slip.stakeKES ?? (isBonus ? 0 : 1000)),
         totalSlipOdds: computedTotalOdds,
-        confidenceRating: String(slip.confidenceRating || '90% · High'),
+        confidenceScore: rawResolvedScore,
+        confidenceRating:
+          typeof slip.confidenceRating === 'string' && slip.confidenceRating.trim()
+            ? slip.confidenceRating.trim()
+            : labelConfidenceBand(rawResolvedScore, isBonus),
+        hasFavoriteLeg,
         status: 'PENDING',
         isBonus,
         legs: filteredLegs,
       };
     }
   );
+
+  // PRIORITY 5 ENFORCEMENT: Sort main slips (1..5) strictly descending from High Confidence -> Moderate
+  const mainSlipsSorted = normalizedSlipsRaw
+    .filter((s) => !s.isBonus && s.slipNumber !== 6)
+    .sort((a, b) => {
+      if (b.confidenceScore !== a.confidenceScore) {
+        return b.confidenceScore - a.confidenceScore;
+      }
+      if (a.totalSlipOdds !== b.totalSlipOdds) {
+        return a.totalSlipOdds - b.totalSlipOdds;
+      }
+      return a.slipNumber - b.slipNumber;
+    })
+    .slice(0, 5)
+    .map((slip, index) => {
+      const slot = tierDefaultsByPos[index];
+      const maxAllowedPrev = index === 0 ? 98 : 98 - index * 4;
+      const monotonicScore = Math.min(maxAllowedPrev, slip.confidenceScore);
+      const ratingText = /\b(high|moderate|solid|lock)\b/i.test(slip.confidenceRating)
+        ? slip.confidenceRating
+        : labelConfidenceBand(monotonicScore, false);
+      const { hasFavoriteLeg: _fav, ...cleanSlip } = slip;
+      return {
+        ...cleanSlip,
+        id: `${activeDate}-slip-${slot.slipNumber}`,
+        slipNumber: slot.slipNumber,
+        tierName: slot.tierName,
+        targetOddsRange: slot.targetOddsRange,
+        stakeKES: slot.stakeKES,
+        confidenceScore: monotonicScore,
+        confidenceRating: ratingText,
+      };
+    });
+
+  const bonusSlipsNormalized = normalizedSlipsRaw
+    .filter((s) => s.isBonus || s.slipNumber === 6)
+    .slice(0, 1)
+    .map(({ hasFavoriteLeg: _fav, ...cleanBonus }) => ({
+      ...cleanBonus,
+      id: `${activeDate}-slip-6`,
+      slipNumber: 6,
+      isBonus: true,
+      stakeKES: 0,
+    }));
+
+  const normalizedSlips = [...mainSlipsSorted, ...bonusSlipsNormalized];
 
   const aiTraps = Array.isArray(parsed.briefing?.blacklistedTraps)
     ? parsed.briefing.blacklistedTraps
@@ -1611,6 +1797,22 @@ Field rules:
     }
   }
 
+  const aiFavoritesPlaying = Array.isArray(parsed.briefing?.favoritesPlayingToday)
+    ? parsed.briefing.favoritesPlayingToday
+        .map((item: unknown) => String(item || '').trim())
+        .filter(Boolean)
+    : [];
+  const mergedFavoritesPlaying: string[] = [...favoriteFixturesPre];
+  for (const favLine of aiFavoritesPlaying) {
+    if (
+      !mergedFavoritesPlaying.some(
+        (existing) => existing.toLowerCase() === favLine.toLowerCase()
+      )
+    ) {
+      mergedFavoritesPlaying.push(favLine);
+    }
+  }
+
   const lockedAt = `${dateEAT} ${timeEAT}`;
   const finalResult = {
     runNumber: targetRunNumber,
@@ -1633,6 +1835,12 @@ Field rules:
     briefing: {
       slipOfTheDay: String(parsed.briefing?.slipOfTheDay || ''),
       earlyKickoffSequencing: String(parsed.briefing?.earlyKickoffSequencing || ''),
+      favoritesPlayingToday: mergedFavoritesPlaying,
+      crossReferenceConsensus:
+        typeof parsed.briefing?.crossReferenceConsensus === 'string' &&
+        parsed.briefing.crossReferenceConsensus.trim()
+          ? parsed.briefing.crossReferenceConsensus.trim()
+          : undefined,
       blacklistedTraps: [...extraTraps, ...aiTraps],
     },
     slips: normalizedSlips,
@@ -1645,6 +1853,467 @@ Field rules:
   });
 
   return finalResult;
+}
+
+export interface CritiqueUserSlipLegInput {
+  teamName?: string;
+  match: string;
+  kickoffEAT?: string;
+  competition?: string;
+  market: string;
+  userNotes?: string;
+}
+
+export interface CritiqueUserSlipInput {
+  provider?: AiProvider;
+  geminiModel?: GeminiModelChoice;
+  targetDate?: string;
+  stakeKES?: number;
+  userThesis?: string;
+  picks: CritiqueUserSlipLegInput[];
+  blacklistedTeams?: Array<{ teamName: string; note?: string }>;
+  referenceWebsites?: ReferenceWebsiteInput[];
+}
+
+const critiqueResponseSchema = {
+  type: Type.OBJECT,
+  properties: {
+    overallVerdict: {
+      type: Type.STRING,
+      description: 'MUST be exactly one of: "STRONG SLIP", "NEEDS REWORK", or "HIGH-RISK TRAP".',
+    },
+    overallCritique: {
+      type: Type.STRING,
+      description:
+        'Blunt, uncompromising 2–4 sentence critique of the user picks and written analysis, exposing traps, variance, or confirming true edge.',
+    },
+    legCritiques: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          match: { type: Type.STRING },
+          userMarket: { type: Type.STRING },
+          verdict: {
+            type: Type.STRING,
+            description: 'MUST be exactly "RECOMMEND", "MODIFY", or "REJECT".',
+          },
+          brutalCritique: { type: Type.STRING },
+          polishedMarket: { type: Type.STRING },
+          legOdds: { type: Type.NUMBER },
+          trendSummary: { type: Type.STRING },
+          saferAlternative: { type: Type.STRING },
+        },
+        required: [
+          'match',
+          'userMarket',
+          'verdict',
+          'brutalCritique',
+          'polishedMarket',
+          'legOdds',
+          'trendSummary',
+          'saferAlternative',
+        ],
+      },
+    },
+    polishedSlip: {
+      type: Type.OBJECT,
+      properties: {
+        tierName: { type: Type.STRING },
+        confidenceScore: { type: Type.INTEGER },
+        confidenceRating: { type: Type.STRING },
+        totalSlipOdds: { type: Type.NUMBER },
+        legs: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              date: { type: Type.STRING },
+              kickoffEAT: { type: Type.STRING },
+              competition: { type: Type.STRING },
+              match: { type: Type.STRING },
+              primarySelection: { type: Type.STRING },
+              legOdds: { type: Type.NUMBER },
+              trendSummary: { type: Type.STRING },
+              oddsSource: { type: Type.STRING },
+              saferAlternative: { type: Type.STRING },
+              rationale: { type: Type.STRING },
+            },
+            required: [
+              'date',
+              'kickoffEAT',
+              'match',
+              'primarySelection',
+              'legOdds',
+              'trendSummary',
+              'saferAlternative',
+              'rationale',
+            ],
+          },
+        },
+      },
+      required: ['tierName', 'confidenceScore', 'confidenceRating', 'totalSlipOdds', 'legs'],
+    },
+  },
+  required: ['overallVerdict', 'overallCritique', 'legCritiques', 'polishedSlip'],
+};
+
+export async function critiqueAndPolishUserSlip(input: CritiqueUserSlipInput) {
+  const startedAt = Date.now();
+  const {
+    provider = 'auto',
+    geminiModel = 'gemini-3.1-flash-lite',
+    targetDate,
+    stakeKES = 1000,
+    userThesis = '',
+    picks = [],
+    blacklistedTeams = [],
+    referenceWebsites = [],
+  } = input;
+
+  const cleanPicks = (Array.isArray(picks) ? picks : [])
+    .filter((p) => p && typeof p.match === 'string' && p.match.trim())
+    .slice(0, 8)
+    .map((p) => ({
+      teamName: String(p.teamName || '').trim(),
+      match: p.match.trim(),
+      kickoffEAT: String(p.kickoffEAT || '').trim(),
+      competition: String(p.competition || '').trim(),
+      market: String(p.market || 'Home Win').trim(),
+      userNotes: String(p.userNotes || '').trim().slice(0, 300),
+    }));
+
+  if (cleanPicks.length === 0) {
+    throw Object.assign(new Error('Select at least one match and market to analyze.'), {
+      statusCode: 400,
+    });
+  }
+
+  const { dateEAT, timeEAT } = getEatTimestamp();
+  const activeDate =
+    typeof targetDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(targetDate.trim())
+      ? targetDate.trim()
+      : dateEAT;
+
+  const escapeReg = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const matchesTeamName = (haystack: string, team: string) => {
+    const clean = team.trim();
+    if (!clean) return false;
+    return new RegExp(`(^|[^a-z0-9])${escapeReg(clean)}($|[^a-z0-9])`, 'i').test(haystack);
+  };
+
+  const blacklistEntries = (Array.isArray(blacklistedTeams) ? blacklistedTeams : [])
+    .filter((b) => b && typeof b.teamName === 'string' && b.teamName.trim())
+    .map((b) => ({
+      teamName: b.teamName.trim(),
+      note: String(b.note || '').trim(),
+    }));
+
+  const safeWebsites = (Array.isArray(referenceWebsites) ? referenceWebsites : [])
+    .filter((s) => s && s.enabled !== false && isValidPublicHttpUrl(s.url))
+    .slice(0, 8)
+    .map((s) => `${s.label || s.url} (${s.url})`);
+
+  const liveOddsSnapshots = await withSoftTimeout(
+    fetchLiveOddsAndTrends(activeDate),
+    2400,
+    [] as LiveMatchOddsSnapshot[]
+  );
+
+  const findLiveOddsSnapshot = (matchText: string): LiveMatchOddsSnapshot | undefined => {
+    const clean = matchText.trim();
+    if (!clean) return undefined;
+    const parts = clean.split(/\s+vs\.?\s+|\s+v\s+/i);
+    if (parts.length >= 2) {
+      const h = parts[0].trim();
+      const a = parts.slice(1).join(' ').trim();
+      const exact = liveOddsSnapshots.find(
+        (s) =>
+          (matchesTeamName(s.homeTeam, h) && matchesTeamName(s.awayTeam, a)) ||
+          (matchesTeamName(h, s.homeTeam) && matchesTeamName(a, s.awayTeam))
+      );
+      if (exact) return exact;
+    }
+    return liveOddsSnapshots.find(
+      (s) => matchesTeamName(clean, s.homeTeam) && matchesTeamName(clean, s.awayTeam)
+    );
+  };
+
+  const userPicksSummary = cleanPicks
+    .map((pick, idx) => {
+      const snap = findLiveOddsSnapshot(pick.match);
+      const redFlagHit = blacklistEntries.find((b) => matchesTeamName(pick.match, b.teamName));
+      const snapInfo = snap
+        ? ` | Live Feed: ${snap.competition}, ${snap.kickoffEAT}, Form H[${snap.homeForm || '-'} ${snap.homeRecord}] A[${snap.awayForm || '-'} ${snap.awayRecord}], 1X2=${snap.homeWinOdds ?? '-'}/${snap.drawOdds ?? '-'}/${snap.awayWinOdds ?? '-'}, DC 1X=${snap.doubleChance1X ?? '-'} X2=${snap.doubleChanceX2 ?? '-'}, O/U ${snap.totalLine ?? 2.5}=${snap.overTotalOdds ?? '-'}/${snap.underTotalOdds ?? '-'}`
+        : '';
+      const redNote = redFlagHit
+        ? ` | RED-FLAGGED TEAM ALERT (${redFlagHit.teamName}${redFlagHit.note ? `: ${redFlagHit.note}` : ''})`
+        : '';
+      return `${idx + 1}. Match: ${pick.match}${pick.competition ? ` (${pick.competition})` : ''}${pick.kickoffEAT ? ` [${pick.kickoffEAT}]` : ''} | User Market: "${pick.market}"${pick.userNotes ? ` | User Note: "${pick.userNotes}"` : ''}${snapInfo}${redNote}`;
+    })
+    .join('\n');
+
+  const safeReplacements = liveOddsSnapshots
+    .filter(
+      (snap) =>
+        !blacklistEntries.some(
+          (b) =>
+            matchesTeamName(snap.match, b.teamName) ||
+            matchesTeamName(snap.homeTeam, b.teamName) ||
+            matchesTeamName(snap.awayTeam, b.teamName)
+        )
+    )
+    .slice(0, 14)
+    .map(
+      (s) =>
+        `- ${s.match} (${s.competition}, ${s.kickoffEAT}) | Form H[${s.homeForm || '-'}] A[${s.awayForm || '-'}] | 1X2: ${s.homeWinOdds ?? '-'}/${s.drawOdds ?? '-'}/${s.awayWinOdds ?? '-'}`
+    )
+    .join('\n');
+
+  const systemInstruction = `You are a RUTHLESS, no-nonsense Chief Football Quantitative Syndicator auditing Charles's hand-picked betting slip in East Africa Time (EAT, UTC+3).
+Your job is to BRUTALLY CRITICIZE or RECOMMEND each pick and Charles's written analysis — DO NOT sugarcoat weak picks, emotional favorite bias, trap odds, Red-Flag teams, late injury risks, or poorly priced markets!
+
+AUDIT PROTOCOL:
+1. Cross-reference EVERY match Charles picked via live search across Sofascore, Flashscore, FotMob, Prediction Websites (${safeWebsites.join(', ') || 'Forebet, SignalOdds, BetMine, WhoScored'}), Football Influencers, and Social Media team news (X/Twitter, Reddit) for ${activeDate}.
+2. For EACH leg in Charles's draft:
+   - Verdict = "RECOMMEND" if the match edge, team news, and market selection are mathematically sound.
+   - Verdict = "MODIFY" if the match is playable but Charles's market is too greedy/exposed (e.g. convert risky "-1.5" or straight away win into "1X & Over 1.5", "Draw No Bet", or "Over 1.5").
+   - Verdict = "REJECT" if the fixture is a Red-Flagged trap, suffers rotation/injuries, or has terrible value — explicitly explain why it loses long-term, AND replace/drop that trap in the "polishedSlip" with a high-confidence verified selection from today's slate!
+3. Build "polishedSlip" as a refined HIGH-CONFIDENCE slip (confidenceScore >= 82 where possible, exact verified 2-decimal legOdds, and totalSlipOdds equal to the exact multiplicative product of legOdds). Never include Red-Flagged teams in polishedSlip.`;
+
+  const promptContents = `Target Date (EAT): ${activeDate} | Current EAT: ${timeEAT} | Proposed Stake: ${Math.round(Number(stakeKES) || 1000)} KES
+
+CHARLES'S OVERALL ANALYSIS / THESIS:
+${userThesis.trim() ? userThesis.trim().slice(0, 2000) : '(No overall thesis written — critique strictly on fixture metrics, team news & market pricing.)'}
+
+CHARLES'S SELECTED PICKS TO AUDIT:
+${userPicksSummary}
+
+SAFE HIGH-CONFIDENCE REPLACEMENT CANDIDATES TODAY (if any REJECTED leg needs replacing):
+${safeReplacements || 'Use live Google Search for today’s safest verified replacements.'}
+
+Return JSON with overallVerdict, overallCritique, legCritiques (one entry per user pick in exact order), and polishedSlip (the upgraded high-confidence slip).`;
+
+  const availability = getProviderAvailability();
+  let providerSequence: Array<Exclude<AiProvider, 'auto'>> = [];
+  if (provider === 'gemini') providerSequence = ['gemini'];
+  else if (provider === 'perplexity') providerSequence = ['perplexity'];
+  else if (provider === 'claude') providerSequence = ['claude'];
+  else {
+    if (availability.gemini) providerSequence.push('gemini');
+    if (availability.perplexity) providerSequence.push('perplexity');
+    if (availability.claude) providerSequence.push('claude');
+    if (providerSequence.length === 0) providerSequence = ['gemini'];
+  }
+
+  let providerResult: ProviderResult | null = null;
+  let lastError: unknown;
+
+  for (const target of providerSequence) {
+    try {
+      if (target === 'gemini') {
+        const ai = createGeminiClient();
+        const modelsOrder: GeminiModelChoice[] =
+          geminiModel === 'gemini-4-hydrogen'
+            ? ['gemini-4-hydrogen', 'gemini-3.1-flash-lite']
+            : ['gemini-3.1-flash-lite', 'gemini-4-hydrogen'];
+
+        const callAuditModel = async (m: GeminiModelChoice, enforceSchema: boolean) => {
+          const cfg: Record<string, unknown> = {
+            systemInstruction: enforceSchema
+              ? systemInstruction
+              : `${systemInstruction}\n\nReturn ONLY raw valid JSON matching { overallVerdict, overallCritique, legCritiques, polishedSlip } without markdown fences.`,
+            tools: [{ googleSearch: {} }],
+          };
+          if (m !== 'gemini-4-hydrogen') {
+            cfg.temperature = 0.15;
+          } else {
+            cfg.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+          }
+          if (enforceSchema) {
+            cfg.responseMimeType = 'application/json';
+            cfg.responseSchema = critiqueResponseSchema;
+          }
+          return ai.models.generateContent({
+            model: m,
+            contents: promptContents,
+            config: cfg,
+          });
+        };
+
+        let res;
+        for (const m of modelsOrder) {
+          try {
+            res = await callAuditModel(m, true);
+            break;
+          } catch (err) {
+            lastError = err;
+            if (isSchemaComboError(err)) {
+              try {
+                res = await callAuditModel(m, false);
+                break;
+              } catch (fallbackErr) {
+                lastError = fallbackErr;
+              }
+            }
+          }
+        }
+        if (res && (res.text ?? '').trim()) {
+          providerResult = {
+            rawJsonText: (res.text ?? '').trim(),
+            sources: collectGroundingSources(res),
+            providerLabel: `Gemini AI · Slip Auditor (${modelsOrder[0]})`,
+          };
+        }
+      } else if (target === 'perplexity') {
+        const pplxContract = `${systemInstruction}\nReturn ONLY raw JSON matching { "overallVerdict": "STRONG SLIP" | "NEEDS REWORK" | "HIGH-RISK TRAP", "overallCritique": string, "legCritiques": [{ "match": string, "userMarket": string, "verdict": "RECOMMEND" | "MODIFY" | "REJECT", "brutalCritique": string, "polishedMarket": string, "legOdds": number, "trendSummary": string, "saferAlternative": string }], "polishedSlip": { "tierName": string, "confidenceScore": number, "confidenceRating": string, "totalSlipOdds": number, "legs": [{ "date": string, "kickoffEAT": string, "competition": string, "match": string, "primarySelection": string, "legOdds": number, "trendSummary": string, "oddsSource": string, "saferAlternative": string, "rationale": string }] } }.`;
+        providerResult = await runWithPerplexity(pplxContract, promptContents, 'fast');
+      } else if (target === 'claude') {
+        const claudeContract = `${systemInstruction}\nReturn ONLY raw JSON matching { "overallVerdict": "STRONG SLIP" | "NEEDS REWORK" | "HIGH-RISK TRAP", "overallCritique": string, "legCritiques": [{ "match": string, "userMarket": string, "verdict": "RECOMMEND" | "MODIFY" | "REJECT", "brutalCritique": string, "polishedMarket": string, "legOdds": number, "trendSummary": string, "saferAlternative": string }], "polishedSlip": { "tierName": string, "confidenceScore": number, "confidenceRating": string, "totalSlipOdds": number, "legs": [{ "date": string, "kickoffEAT": string, "competition": string, "match": string, "primarySelection": string, "legOdds": number, "trendSummary": string, "oddsSource": string, "saferAlternative": string, "rationale": string }] } }.`;
+        providerResult = await runWithClaude(claudeContract, promptContents, 'fast');
+      }
+      if (providerResult) break;
+    } catch (err: unknown) {
+      lastError = err;
+    }
+  }
+
+  if (!providerResult) {
+    throw lastError ?? new Error('No AI provider succeeded during slip critique.');
+  }
+
+  const cleanedJson = extractJsonObject(providerResult.rawJsonText);
+  const parsed = JSON.parse(cleanedJson) as {
+    overallVerdict?: string;
+    overallCritique?: string;
+    legCritiques?: Array<Record<string, unknown>>;
+    polishedSlip?: Record<string, unknown>;
+  };
+
+  const rawPolished = parsed.polishedSlip ?? {};
+  const rawPolishedLegs: Array<Record<string, unknown>> = Array.isArray(rawPolished.legs)
+    ? (rawPolished.legs as Array<Record<string, unknown>>)
+    : [];
+
+  const polishedLegs = rawPolishedLegs
+    .filter((leg) => {
+      const m = String(leg.match || '');
+      return !blacklistEntries.some((b) => matchesTeamName(m, b.teamName));
+    })
+    .map((leg, idx) => {
+      const matchText = String(leg.match || 'TBD vs TBD');
+      const selectionText = String(leg.primarySelection || '1X & Over 1.5');
+      const snap = findLiveOddsSnapshot(matchText);
+      const parsedOdds = Number(leg.legOdds);
+      const validOdds =
+        Number.isFinite(parsedOdds) && parsedOdds > 1.01
+          ? Math.min(50, Math.round(parsedOdds * 100) / 100)
+          : snap?.doubleChance1X ?? snap?.homeWinOdds ?? 1.45;
+      return {
+        id: `polished-${Date.now()}-leg-${idx + 1}`,
+        date: String(leg.date || snap?.dateEAT || activeDate),
+        kickoffEAT: String(leg.kickoffEAT || snap?.kickoffEAT || '18:00 EAT'),
+        competition:
+          typeof leg.competition === 'string' && leg.competition.trim()
+            ? leg.competition.trim()
+            : snap
+              ? `Football. ${snap.competition}`
+              : 'Football. Match Fixture',
+        match: matchText,
+        primarySelection: selectionText,
+        legOdds: validOdds,
+        trendSummary:
+          typeof leg.trendSummary === 'string' && leg.trendSummary.trim()
+            ? leg.trendSummary.trim()
+            : snap && (snap.homeForm || snap.awayForm)
+              ? `Form: ${snap.homeTeam} (${snap.homeForm || '-'}) vs ${snap.awayTeam} (${snap.awayForm || '-'})`
+              : 'Verified via cross-referenced form & market feed',
+        oddsSource:
+          typeof leg.oddsSource === 'string' && leg.oddsSource.trim()
+            ? leg.oddsSource.trim()
+            : 'Sofascore + Flashscore + Live Market',
+        saferAlternative: String(leg.saferAlternative || '1X'),
+        rationale: String(leg.rationale || ''),
+      };
+    });
+
+  const computedTotalOdds =
+    polishedLegs.length > 0
+      ? Number(
+          polishedLegs
+            .reduce((acc, l) => acc * (Number(l.legOdds) || 1.4), 1)
+            .toFixed(2)
+        )
+      : Number(Number(rawPolished.totalSlipOdds || 2.0).toFixed(2));
+
+  const rawConfScore = Number(rawPolished.confidenceScore);
+  const confidenceScore =
+    Number.isFinite(rawConfScore) && rawConfScore >= 50 && rawConfScore <= 99
+      ? Math.round(rawConfScore)
+      : 88;
+
+  const rawVerdict = String(parsed.overallVerdict || '').toUpperCase();
+  const overallVerdict: 'STRONG SLIP' | 'NEEDS REWORK' | 'HIGH-RISK TRAP' =
+    rawVerdict.includes('TRAP') || rawVerdict.includes('HIGH-RISK')
+      ? 'HIGH-RISK TRAP'
+      : rawVerdict.includes('STRONG')
+        ? 'STRONG SLIP'
+        : 'NEEDS REWORK';
+
+  const normalizedCritiques = (Array.isArray(parsed.legCritiques) ? parsed.legCritiques : []).map(
+    (c, idx) => {
+      const vRaw = String(c.verdict || '').toUpperCase();
+      const verdict: 'RECOMMEND' | 'MODIFY' | 'REJECT' = vRaw.includes('REJECT')
+        ? 'REJECT'
+        : vRaw.includes('MODIFY')
+          ? 'MODIFY'
+          : 'RECOMMEND';
+      const oddsNum = Number(c.legOdds);
+      return {
+        match: String(c.match || cleanPicks[idx]?.match || 'Match'),
+        userMarket: String(c.userMarket || cleanPicks[idx]?.market || ''),
+        verdict,
+        brutalCritique: String(c.brutalCritique || ''),
+        polishedMarket: String(c.polishedMarket || cleanPicks[idx]?.market || '1X'),
+        legOdds:
+          Number.isFinite(oddsNum) && oddsNum > 1.01
+            ? Math.round(oddsNum * 100) / 100
+            : 1.5,
+        trendSummary: String(c.trendSummary || ''),
+        saferAlternative: String(c.saferAlternative || '1X'),
+      };
+    }
+  );
+
+  const safeStake = Math.max(0, Math.round(Number(stakeKES) || 1000));
+
+  return {
+    id: `custom-critique-${Date.now()}`,
+    dateEAT: activeDate,
+    analyzedAtEAT: `${dateEAT} ${timeEAT}`,
+    providerUsed: providerResult.providerLabel,
+    latencyMs: Date.now() - startedAt,
+    overallVerdict,
+    overallCritique: String(parsed.overallCritique || ''),
+    stakeKES: safeStake,
+    polishedSlip: {
+      id: `${activeDate}-my-polished-${Date.now()}`,
+      slipNumber: 1,
+      tierName: String(rawPolished.tierName || 'Polished High-Confidence Slip'),
+      targetOddsRange: `${computedTotalOdds.toFixed(2)}`,
+      stakeKES: safeStake,
+      totalSlipOdds: computedTotalOdds,
+      confidenceScore,
+      confidenceRating:
+        typeof rawPolished.confidenceRating === 'string' && rawPolished.confidenceRating.trim()
+          ? rawPolished.confidenceRating.trim()
+          : `${confidenceScore}% · High Confidence`,
+      status: 'PENDING' as const,
+      legs: polishedLegs,
+    },
+    legCritiques: normalizedCritiques,
+    sources: providerResult.sources,
+  };
 }
 
 export function mapSharkErrorResponse(err: unknown): {

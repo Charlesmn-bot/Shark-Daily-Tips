@@ -309,6 +309,19 @@ function SlipCard({
           </div>
 
           <div className="flex items-center justify-between gap-2">
+            <span className="text-slate-500">Confidence:</span>
+            <span
+              className={`font-bold tabular-nums ${
+                (slip.confidenceScore ?? 80) >= 84 || /very high|lock|high/i.test(slip.confidenceRating)
+                  ? 'text-green-700'
+                  : 'text-amber-700'
+              }`}
+            >
+              {slip.confidenceRating || 'High'}
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
             <span className="text-slate-500">Status:</span>
             <span className={`inline-flex items-center gap-1 font-bold ${statusTextClass}`}>
               {slip.status === 'LOSS' ? (
@@ -544,9 +557,18 @@ function RunBatchSection({
   onSetSlipStatus: (slipNumber: SlipNumber, status: SlipStatus) => void;
 }) {
   const [showBonusLongshot, setShowBonusLongshot] = useState(false);
-  const dailyFiveSlips = run.slips.filter(
-    (s) => s.slipNumber >= 1 && s.slipNumber <= 5
-  );
+  const dailyFiveSlips = run.slips
+    .filter((s) => s.slipNumber >= 1 && s.slipNumber <= 5)
+    .sort((a, b) => {
+      if (
+        typeof a.confidenceScore === 'number' &&
+        typeof b.confidenceScore === 'number' &&
+        b.confidenceScore !== a.confidenceScore
+      ) {
+        return b.confidenceScore - a.confidenceScore;
+      }
+      return a.slipNumber - b.slipNumber;
+    });
   const bonusSlip = run.slips.find((s) => s.slipNumber === 6);
 
   const wonCount = dailyFiveSlips.filter((s) => s.status === 'WIN').length;
@@ -872,7 +894,7 @@ export function SlipsDashboard({
             {isGenerating ? (
               <>
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                <span>Cross-Referencing Web, Apps &amp; Social…</span>
+                <span>Analyzing Fixtures, Favorites &amp; Consensus…</span>
               </>
             ) : hasRun1Legs && !hasRun2Legs ? (
               <>
@@ -1096,8 +1118,8 @@ export function SlipsDashboard({
           <p className="font-display text-lg font-bold text-slate-900">
             No slips generated for {selectedDate} yet
           </p>
-          <p className="mx-auto mt-1.5 max-w-md text-xs leading-relaxed text-slate-600">
-            4-Channel Deep Cross-Reference checks your Favorites (+ Best Markets), Red-Flag caveats, Reference Websites, Sports Apps (Sofascore, Flashscore, FotMob), and Social Media team news. Generate &amp; lock Run 1 (5 slips), then optionally lock Run 2 for 5 more fresh slips.
+          <p className="mx-auto mt-1.5 max-w-lg text-xs leading-relaxed text-slate-600">
+            Intelligence Priority: 1. Analyze daily fixtures → 2. Pick Favorites &amp; Red-Flags playing today → 3. Cross-reference websites, influencers &amp; social media → 4. Pick top consensus → 5. Compile slips ordered High Confidence to Moderate.
           </p>
           <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
             <button

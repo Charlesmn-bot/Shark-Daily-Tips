@@ -762,7 +762,7 @@ export async function fetchRedFlagFixturesToday(options: {
         spec.code
       )}/scoreboard?dates=${compactDate}`;
       const res = await fetch(url, {
-        signal: AbortSignal.timeout(5500),
+        signal: AbortSignal.timeout(2500),
         headers: { 'User-Agent': 'SharkSyndicator/1.0' },
       });
       if (!res.ok) return [];
@@ -828,6 +828,51 @@ export async function fetchRedFlagFixturesToday(options: {
           }. Excluded from auto-slips to prevent accidental loss; review injury/volatility risk before backing manually.`,
         });
       }
+    }
+  }
+
+  return alerts.sort((a, b) => a.kickoffEAT.localeCompare(b.kickoffEAT));
+}
+
+/**
+ * Derives Red-Flag fixture caveats directly from already-fetched LiveMatchOddsSnapshot[]
+ * in 0ms without firing a duplicate set of 34 scoreboard requests.
+ */
+export function extractRedFlagFixturesFromSnapshots(
+  snapshots: LiveMatchOddsSnapshot[],
+  options: {
+    teamNames: string[];
+    notesMap?: Record<string, string>;
+    targetDateEAT: string;
+  }
+): RedFlagFixtureAlert[] {
+  const cleanTeams = Array.from(
+    new Set(options.teamNames.map((t) => t.trim()).filter(Boolean))
+  );
+  if (cleanTeams.length === 0 || snapshots.length === 0) return [];
+
+  const alerts: RedFlagFixtureAlert[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const snap of snapshots) {
+    const haystack = `${snap.match} ${snap.homeTeam} ${snap.awayTeam}`;
+    for (const redTeam of cleanTeams) {
+      if (!matchesTeamWholePhrase(haystack, redTeam)) continue;
+      const dedupeKey = `${redTeam.toLowerCase()}::${snap.match.toLowerCase()}`;
+      if (seenKeys.has(dedupeKey)) continue;
+      seenKeys.add(dedupeKey);
+
+      const note = options.notesMap?.[redTeam.toLowerCase()]?.trim();
+      alerts.push({
+        teamName: redTeam,
+        match: snap.match,
+        kickoffEAT: snap.kickoffEAT || 'TBD EAT',
+        competition: snap.competition || 'Scheduled Today',
+        dateEAT: snap.dateEAT || options.targetDateEAT,
+        caveat: `RED-FLAG CAVEAT: ${redTeam} plays today (${snap.kickoffEAT}, ${snap.competition})${
+          note ? ` — Risk note: ${note}` : ''
+        }. Excluded from auto-slips to prevent accidental loss; review injury/volatility risk before backing manually.`,
+      });
     }
   }
 
@@ -934,7 +979,7 @@ export async function fetchLiveOddsAndTrends(
         spec.code
       )}/scoreboard?dates=${compactDate}`;
       const res = await fetch(url, {
-        signal: AbortSignal.timeout(5500),
+        signal: AbortSignal.timeout(2500),
         headers: { 'User-Agent': 'SharkSyndicator/1.0' },
       });
       if (!res.ok) return [];

@@ -7,6 +7,8 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import {
+  critiqueAndPolishUserSlip,
+  CritiqueUserSlipInput,
   generateSharkCardPayload,
   GenerateSharkCardInput,
   getProviderAvailability,
@@ -209,6 +211,18 @@ async function startServer() {
       } else {
         console.error('Error generating Shark Card:', error);
       }
+      res.status(status).json({ error });
+    }
+  });
+
+  app.post('/api/analysis/critique', async (req, res) => {
+    try {
+      const payload = await critiqueAndPolishUserSlip(
+        req.body as CritiqueUserSlipInput
+      );
+      res.json(payload);
+    } catch (err: unknown) {
+      const { status, error } = mapSharkErrorResponse(err);
       res.status(status).json({ error });
     }
   });

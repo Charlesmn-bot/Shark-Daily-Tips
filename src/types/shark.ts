@@ -24,6 +24,7 @@ export interface SharkSlip {
   stakeKES: number;
   totalSlipOdds: number;
   confidenceRating: string;
+  confidenceScore?: number; // 0-100 score used to rank slips High -> Moderate
   status: SlipStatus;
   isBonus?: boolean;
   legs: SlipLeg[];
@@ -37,6 +38,8 @@ export interface BlacklistedTrap {
 export interface SharkBriefing {
   slipOfTheDay: string;
   earlyKickoffSequencing: string;
+  favoritesPlayingToday?: string[];
+  crossReferenceConsensus?: string;
   blacklistedTraps: BlacklistedTrap[];
 }
 
@@ -183,6 +186,70 @@ export interface TeamCatalogPayload {
   syncedAt: string;
   source: string;
   cached?: boolean;
+}
+
+export interface LiveMatchOddsSnapshot {
+  id: string;
+  competition: string;
+  dateEAT: string;
+  kickoffEAT: string;
+  homeTeam: string;
+  awayTeam: string;
+  match: string;
+  homeForm: string;
+  awayForm: string;
+  homeRecord: string;
+  awayRecord: string;
+  homeWinOdds: number | null;
+  drawOdds: number | null;
+  awayWinOdds: number | null;
+  doubleChance1X: number | null;
+  doubleChanceX2: number | null;
+  doubleChance12: number | null;
+  totalLine: number | null;
+  overTotalOdds: number | null;
+  underTotalOdds: number | null;
+  spreadLine: string | null;
+  homeSpreadOdds: number | null;
+  awaySpreadOdds: number | null;
+  oddsProvider: string;
+}
+
+export interface UserSlipLegDraft {
+  id: string;
+  teamName: string;
+  match: string;
+  kickoffEAT: string;
+  competition: string;
+  market: string;
+  userNotes?: string;
+  isFavorite?: boolean;
+  isRedFlagWarning?: boolean;
+}
+
+export interface CritiquedLegFeedback {
+  match: string;
+  userMarket: string;
+  verdict: 'RECOMMEND' | 'MODIFY' | 'REJECT';
+  brutalCritique: string;
+  polishedMarket: string;
+  legOdds: number;
+  trendSummary: string;
+  saferAlternative: string;
+}
+
+export interface CustomAnalysisCritiqueResult {
+  id: string;
+  dateEAT: string;
+  analyzedAtEAT: string;
+  providerUsed: string;
+  latencyMs: number;
+  overallVerdict: 'STRONG SLIP' | 'NEEDS REWORK' | 'HIGH-RISK TRAP';
+  overallCritique: string;
+  stakeKES: number;
+  polishedSlip: SharkSlip;
+  legCritiques: CritiquedLegFeedback[];
+  sources: GroundingSource[];
 }
 
 export interface TierBlueprint {

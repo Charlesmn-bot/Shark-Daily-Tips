@@ -7,6 +7,7 @@ import { BriefingBanner } from './components/BriefingBanner';
 import { ActivePanel, HeaderBar } from './components/HeaderBar';
 import { ITIntegrationPanel } from './components/ITIntegrationPanel';
 import { KpiBar } from './components/KpiBar';
+import { MyAnalysisPanel } from './components/MyAnalysisPanel';
 import { PortfolioSection } from './components/PortfolioSection';
 import { SlipsDashboard } from './components/SlipsDashboard';
 import { TeamsAndBlacklistPanel } from './components/TeamsAndBlacklistPanel';
@@ -599,47 +600,69 @@ export default function App() {
       setErrorMessage(null);
 
       try {
-        const response = await fetch('/api/shark-card/generate', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            provider: selectedProvider,
-            searchMode: effectiveSearchMode,
-            geminiModel: aiConfig.geminiModel,
-            customPrompt: effectiveCustomPrompt,
-            useExclusiveCustomPrompt: effectiveExclusive,
-            customMatches: cleanedInput,
-            favoriteTeams: safeFavorites,
-            favoriteTeamMarkets: safeFavoriteMarkets,
-            blacklistedTeams: redFlagBlacklist.map((b) => ({
-              teamName: b.teamName,
-              note: b.note,
-            })),
-            referenceWebsites: enabledWebsites.map((w) => ({
-              label: w.label,
-              url: w.url,
-              enabled: w.enabled,
-              note: w.note,
-            })),
-            forceRegenerate: forceRegenerate || targetRunNumber === 2,
-            runNumber: targetRunNumber,
-            excludeMatches,
-            targetDate: scanDate,
-          }),
-        });
+        const postGenerateRequest = async (modeToUse: 'fast' | 'deep') => {
+          const res = await fetch('/api/shark-card/generate', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              provider: selectedProvider,
+              searchMode: modeToUse,
+              geminiModel: aiConfig.geminiModel,
+              customPrompt: effectiveCustomPrompt,
+              useExclusiveCustomPrompt: effectiveExclusive,
+              customMatches: cleanedInput,
+              favoriteTeams: safeFavorites,
+              favoriteTeamMarkets: safeFavoriteMarkets,
+              blacklistedTeams: redFlagBlacklist.map((b) => ({
+                teamName: b.teamName,
+                note: b.note,
+              })),
+              referenceWebsites: enabledWebsites.map((w) => ({
+                label: w.label,
+                url: w.url,
+                enabled: w.enabled,
+                note: w.note,
+              })),
+              forceRegenerate: forceRegenerate || targetRunNumber === 2,
+              runNumber: targetRunNumber,
+              excludeMatches,
+              targetDate: scanDate,
+            }),
+          });
+          const parsed = await safeParseJsonResponse(res);
+          return { res, ...parsed };
+        };
 
-        const { json, rawText } = await safeParseJsonResponse(response);
+        let result = await postGenerateRequest(effectiveSearchMode);
+        if (
+          (result.res.status === 502 || result.res.status === 504) &&
+          effectiveSearchMode === 'deep'
+        ) {
+          result = await postGenerateRequest('fast');
+        }
+
+        const { res: response, json, rawText } = result;
         if (!response.ok || !json) {
+          const jsonErrorMsg =
+            json && typeof json.errorMessage === 'string' ? json.errorMessage : null;
+          const isGatewayTimeout =
+            response.status === 502 ||
+            response.status === 504 ||
+            jsonErrorMsg === 'An unknown error has occurred';
           const serverError =
             json && typeof json.error === 'string'
               ? json.error
               : json && typeof json.message === 'string'
                 ? json.message
-                : rawText && !rawText.trim().startsWith('<')
-                  ? `Server error (${response.status}): ${rawText.slice(0, 180)}`
-                  : `Backend endpoint unavailable (HTTP ${response.status}). Check your AI connection and API keys in the IT & AI Panel.`;
+                : isGatewayTimeout
+                  ? `Search timed out on the server (HTTP ${response.status}). Switch to Fast Search mode or retry now.`
+                  : jsonErrorMsg
+                    ? jsonErrorMsg
+                    : rawText && !rawText.trim().startsWith('<')
+                      ? `Server error (${response.status}): ${rawText.slice(0, 180)}`
+                      : `Backend endpoint unavailable (HTTP ${response.status}). Check your AI connection and API keys in the IT & AI Panel.`;
           throw new Error(serverError);
         }
 
@@ -1344,6 +1367,23 @@ export default function App() {
             onSetSlipStatus={(slipNumber, status, runNum = 1) =>
               handleSetSlipStatus(selectedDate, slipNumber, status, runNum)
             }
+            onOpenPanel={setActivePanel}
+          />
+        )}
+
+        {/* PANEL 1B: My Analysis & Brutal Slip Critique Lab */}
+        {activePanel === 'analysis' && (
+          <MyAnalysisPanel
+            selectedDate={selectedDate}
+            onChangeDate={setSelectedDate}
+            selectedProvider={selectedProvider}
+            aiConfig={aiConfig}
+            teamCatalog={teamCatalog}
+            favoriteTeams={favoriteTeams}
+            favoriteMarkets={favoriteMarkets}
+            redFlagBlacklist={redFlagBlacklist}
+            referenceWebsites={referenceWebsites}
+            isOnline={isOnline}
             onOpenPanel={setActivePanel}
           />
         )}

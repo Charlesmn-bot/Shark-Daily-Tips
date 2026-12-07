@@ -106,10 +106,45 @@ export function BriefingBanner({ activeCard }: BriefingBannerProps) {
               </div>
             </div>
 
+            {((activeCard.briefing.favoritesPlayingToday?.length ?? 0) > 0 ||
+              Boolean(activeCard.briefing.crossReferenceConsensus)) && (
+              <div className="mt-4 grid grid-cols-1 gap-4 border-t border-blue-100 pt-3.5 lg:grid-cols-2">
+                {activeCard.briefing.favoritesPlayingToday &&
+                  activeCard.briefing.favoritesPlayingToday.length > 0 && (
+                    <div>
+                      <h3 className="text-xs font-bold text-blue-800">
+                        Priority 2 · Favorite Teams Playing Today
+                      </h3>
+                      <ul className="mt-1.5 space-y-1">
+                        {activeCard.briefing.favoritesPlayingToday.map((favItem, idx) => (
+                          <li
+                            key={`${favItem}-${idx}`}
+                            className="text-xs leading-snug text-slate-700"
+                          >
+                            • {favItem}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                {activeCard.briefing.crossReferenceConsensus && (
+                  <div>
+                    <h3 className="text-xs font-bold text-purple-800">
+                      Priority 3 · Websites, Influencers &amp; Social Cross-Reference
+                    </h3>
+                    <p className="mt-1.5 text-xs leading-relaxed text-slate-700">
+                      {activeCard.briefing.crossReferenceConsensus}
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
             {activeCard.sources && activeCard.sources.length > 0 && (
               <div className="mt-4 border-t border-blue-100 pt-3">
                 <p className="text-xs font-semibold text-slate-600">
-                  Cross-Referenced Websites, Apps &amp; Social Media Sources
+                  Cross-Referenced Websites, Influencers &amp; Social Media Sources
                 </p>
                 <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1.5">
                   {activeCard.sources
