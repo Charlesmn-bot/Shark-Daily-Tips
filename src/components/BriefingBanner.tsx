@@ -109,7 +109,7 @@ export function BriefingBanner({ activeCard }: BriefingBannerProps) {
             {activeCard.sources && activeCard.sources.length > 0 && (
               <div className="mt-4 border-t border-blue-100 pt-3">
                 <p className="text-xs font-semibold text-slate-600">
-                  Forensic Google Search &amp; Web Grounding Sources
+                  Cross-Referenced Websites, Apps &amp; Social Media Sources
                 </p>
                 <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1.5">
                   {activeCard.sources

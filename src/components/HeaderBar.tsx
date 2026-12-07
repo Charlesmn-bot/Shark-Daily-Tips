@@ -3,7 +3,13 @@ import { Download, Wifi, WifiOff } from 'lucide-react';
 import { formatDisplayDateEAT, formatTimeEAT } from '../types/shark';
 import { PWAInstallButton } from './PWAInstallButton';
 
-export type ActivePanel = 'slips' | 'teams' | 'bankroll' | 'scheduler' | 'it';
+export type ActivePanel =
+  | 'slips'
+  | 'teams'
+  | 'autorun'
+  | 'bankroll'
+  | 'scheduler'
+  | 'it';
 
 interface HeaderBarProps {
   activePanel: ActivePanel;
@@ -15,7 +21,8 @@ interface HeaderBarProps {
 
 const NAV_ITEMS: Array<{ id: ActivePanel; label: string }> = [
   { id: 'slips', label: 'Slips' },
-  { id: 'teams', label: 'Teams & Blacklist' },
+  { id: 'teams', label: 'Favorites & Red-Flags' },
+  { id: 'autorun', label: 'Auto-Run Time' },
   { id: 'bankroll', label: 'Bankroll & Calendars' },
   { id: 'scheduler', label: 'Scheduler & Briefing' },
   { id: 'it', label: 'IT & AI' },
@@ -39,20 +46,20 @@ export function HeaderBar({
 
   return (
     <header className="sticky top-0 z-30 border-b border-[#2545A3] bg-[#0B163B]/95 text-white backdrop-blur-sm">
-      <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-6 px-4 py-3 sm:px-6 lg:px-8">
+      <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-8">
         {/* Zone 1: Single-element wordmark */}
         <button
           type="button"
           onClick={() => onSelectPanel('slips')}
           className="font-display text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0"
         >
-          Shark Syndicator
+          Shark&apos;s Daily Slips
         </button>
 
         {/* Zone 2: Clean single-line panel links */}
         <nav
           aria-label="Workspace panels"
-          className="hidden lg:flex items-center gap-6 text-sm font-medium"
+          className="hidden lg:flex items-center gap-5 text-xs font-semibold xl:text-sm"
         >
           {NAV_ITEMS.map((item) => {
             const isActive = activePanel === item.id;

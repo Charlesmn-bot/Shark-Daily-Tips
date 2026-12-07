@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BellRing, X } from 'lucide-react';
+import { AutoRunTimePanel } from './components/AutoRunTimePanel';
 import { AutoSchedulerPanel } from './components/AutoSchedulerPanel';
 import { BankrollCalendarLedger } from './components/BankrollCalendarLedger';
 import { BriefingBanner } from './components/BriefingBanner';
@@ -17,15 +18,20 @@ import {
   AiProviderAvailability,
   DailySharkCard,
   RedFlagEntry,
+  RedFlagFixtureAlert,
+  ReferenceWebsite,
   SchedulerSettings,
   SlipNumber,
+  SlipRunBatch,
   SlipStatus,
   TeamCatalogPayload,
   calculateDaySummary,
   formatTimeEAT,
+  getCardRuns,
   getEatClockParts,
   getTodayDateEAT,
   matchesBlacklistedTeam,
+  parseScheduledTimeEAT,
   sanitizeCustomMatchesAgainstBlacklist,
 } from './types/shark';
 import { exportCardToCsv } from './utils/csvExport';
@@ -50,6 +56,7 @@ import {
   triggerSlipsReadyNotification,
 } from './utils/notifications';
 import {
+  DEFAULT_REFERENCE_WEBSITES,
   FavoriteMarketsMap,
   LedgerMap,
   createBlankCard,
@@ -59,6 +66,7 @@ import {
   loadFavoriteTeams,
   loadLedger,
   loadRedFlagBlacklist,
+  loadReferenceWebsites,
   loadSchedulerSettings,
   loadSelectedProvider,
   saveAiConfig,
@@ -67,6 +75,7 @@ import {
   saveFavoriteTeams,
   saveLedger,
   saveRedFlagBlacklist,
+  saveReferenceWebsites,
   saveSchedulerSettings,
   saveSelectedProvider,
 } from './utils/storage';
@@ -120,6 +129,9 @@ export default function App() {
   const [redFlagBlacklist, setRedFlagBlacklist] = useState<RedFlagEntry[]>(() =>
     loadRedFlagBlacklist()
   );
+  const [referenceWebsites, setReferenceWebsites] = useState<ReferenceWebsite[]>(
+    () => loadReferenceWebsites()
+  );
   const [customMatchesToday, setCustomMatchesToday] = useState<string>(() =>
     loadCustomMatchesToday()
   );
@@ -134,11 +146,16 @@ export default function App() {
   );
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [dailyLockNotice, setDailyLockNotice] = useState<string | null>(null);
   const [blockedAlerts, setBlockedAlerts] = useState<string[]>([]);
   const [autoReadyBanner, setAutoReadyBanner] = useState<string | null>(null);
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
 
-  const autoAttemptedDateRef = useRef<string | null>(null);
+  const [redFlagFixtures, setRedFlagFixtures] = useState<RedFlagFixtureAlert[]>([]);
+  const [isCheckingRedFlagFixtures, setIsCheckingRedFlagFixtures] =
+    useState<boolean>(false);
+
+  const autoAttemptedKeyRef = useRef<string | null>(null);
   const isGeneratingRef = useRef<boolean>(false);
   const idbHydratedRef = useRef<boolean>(false);
   const [isIdbHydrated, setIsIdbHydrated] = useState<boolean>(false);
@@ -194,11 +211,47 @@ export default function App() {
     }
   }, []);
 
+  const refreshRedFlagFixtures = useCallback(async () => {
+    if (redFlagBlacklist.length === 0) {
+      setRedFlagFixtures([]);
+      return;
+    }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    setIsCheckingRedFlagFixtures(true);
+    try {
+      const res = await fetch('/api/teams/red-flag-fixtures', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          teams: redFlagBlacklist.map((b) => ({
+            teamName: b.teamName,
+            note: b.note,
+          })),
+          targetDate: selectedDate,
+        }),
+      });
+      const { json } = await safeParseJsonResponse(res);
+      if (res.ok && json && Array.isArray(json.fixtures)) {
+        setRedFlagFixtures(json.fixtures as RedFlagFixtureAlert[]);
+      }
+    } catch {
+      // Non-blocking scoreboard check
+    } finally {
+      setIsCheckingRedFlagFixtures(false);
+    }
+  }, [redFlagBlacklist, selectedDate]);
+
   // Query configured AI providers when online
   useEffect(() => {
     if (!isOnline) return;
     void refreshProviders();
   }, [isOnline, refreshProviders]);
+
+  // Auto-check live fixtures for any Red-Flagged teams today
+  useEffect(() => {
+    if (!isOnline) return;
+    void refreshRedFlagFixtures();
+  }, [isOnline, refreshRedFlagFixtures]);
 
   // Hydrate global team catalog from IndexedDB on startup
   useEffect(() => {
@@ -228,7 +281,7 @@ export default function App() {
       !syncedMs ||
       Number.isNaN(syncedMs) ||
       Date.now() - syncedMs > 24 * 60 * 60 * 1000 ||
-      teamCatalog.teams.length < 100;
+      teamCatalog.teams.length < 1500;
 
     if (isStale) {
       void syncTeamCatalog(false);
@@ -265,6 +318,11 @@ export default function App() {
         setRedFlagBlacklist((prev) =>
           prev.length > 0 ? prev : bundle.redFlagBlacklist ?? []
         );
+        if (bundle.referenceWebsites && bundle.referenceWebsites.length > 0) {
+          setReferenceWebsites((prev) =>
+            prev.length > 0 ? prev : bundle.referenceWebsites!
+          );
+        }
         setCustomMatchesToday((prev) =>
           prev.trim().length > 0 ? prev : bundle.customMatchesToday ?? ''
         );
@@ -272,16 +330,29 @@ export default function App() {
           setSchedulerSettings((prev) => ({
             ...bundle.schedulerSettings!,
             ...prev,
-            autoRunEnabled: prev.autoRunEnabled ?? bundle.schedulerSettings!.autoRunEnabled ?? true,
-            autoDeepSearch: prev.autoDeepSearch ?? bundle.schedulerSettings!.autoDeepSearch ?? true,
-            autoStartOnLaunch: prev.autoStartOnLaunch ?? bundle.schedulerSettings!.autoStartOnLaunch ?? true,
+            autoRunEnabled:
+              prev.autoRunEnabled ?? bundle.schedulerSettings!.autoRunEnabled ?? true,
+            autoRunTimeEAT: parseScheduledTimeEAT(
+              prev.autoRunTimeEAT || bundle.schedulerSettings!.autoRunTimeEAT
+            ).normalized,
+            autoDeepSearch:
+              prev.autoDeepSearch ?? bundle.schedulerSettings!.autoDeepSearch ?? true,
+            autoStartOnLaunch:
+              prev.autoStartOnLaunch ??
+              bundle.schedulerSettings!.autoStartOnLaunch ??
+              true,
+            lockFirstPredictionOfDay:
+              prev.lockFirstPredictionOfDay ??
+              bundle.schedulerSettings!.lockFirstPredictionOfDay ??
+              true,
           }));
         }
         if (bundle.aiConfig) {
           setAiConfig((prev) => ({
             ...prev,
             searchMode: prev.searchMode || bundle.aiConfig!.searchMode || 'deep',
-            geminiModel: prev.geminiModel || bundle.aiConfig!.geminiModel || 'gemini-3.1-flash-lite',
+            geminiModel:
+              prev.geminiModel || bundle.aiConfig!.geminiModel || 'gemini-3.1-flash-lite',
             customPrompt:
               prev.customPrompt.trim().length > 0
                 ? prev.customPrompt
@@ -310,6 +381,7 @@ export default function App() {
     saveFavoriteTeams(favoriteTeams);
     saveFavoriteMarkets(favoriteMarkets);
     saveRedFlagBlacklist(redFlagBlacklist);
+    saveReferenceWebsites(referenceWebsites);
     saveCustomMatchesToday(customMatchesToday);
     saveSchedulerSettings(schedulerSettings);
     saveSelectedProvider(selectedProvider);
@@ -319,7 +391,8 @@ export default function App() {
       idbHydratedRef.current ||
       Object.keys(ledger).length > 0 ||
       aiConfig.customPrompt.trim().length > 0 ||
-      Object.keys(favoriteMarkets).length > 0
+      Object.keys(favoriteMarkets).length > 0 ||
+      referenceWebsites.length > 0
     ) {
       void persistBundleToIndexedDB({
         version: 1,
@@ -328,6 +401,7 @@ export default function App() {
         favoriteTeams,
         favoriteMarkets,
         redFlagBlacklist,
+        referenceWebsites,
         customMatchesToday,
         schedulerSettings,
         aiConfig,
@@ -338,6 +412,7 @@ export default function App() {
     favoriteTeams,
     favoriteMarkets,
     redFlagBlacklist,
+    referenceWebsites,
     customMatchesToday,
     schedulerSettings,
     selectedProvider,
@@ -348,7 +423,10 @@ export default function App() {
   const todayEAT = getTodayDateEAT();
   const todayCard = ledger[todayEAT];
   const hasTodaySlips = Boolean(
-    todayCard && todayCard.slips.some((s) => s.legs.length > 0)
+    todayCard &&
+      getCardRuns(todayCard).some((run) =>
+        run.slips.some((s) => s.legs.length > 0)
+      )
   );
 
   const daySummary = useMemo(() => {
@@ -409,7 +487,9 @@ export default function App() {
   const runSharkCardScan = useCallback(
     async (options?: {
       targetDate?: string;
+      runNumber?: 1 | 2;
       isAutoRun?: boolean;
+      forceRegenerate?: boolean;
       overrideConfig?: Partial<
         Pick<
           AiConfigSettings,
@@ -420,7 +500,51 @@ export default function App() {
       if (isGeneratingRef.current) return;
 
       const scanDate = options?.targetDate ?? selectedDate;
+      const targetRunNumber: 1 | 2 = options?.runNumber ?? 1;
       const isAutoRun = Boolean(options?.isAutoRun);
+      const forceRegenerate = Boolean(options?.forceRegenerate);
+      const lockEnabled = schedulerSettings.lockFirstPredictionOfDay !== false;
+
+      // Daily Lock: keep locked predictions rock-solid per runNumber (Run 1 never blocks Run 2)
+      const existingCard = ledger[scanDate];
+      const existingRuns = existingCard ? getCardRuns(existingCard) : [];
+      const existingTargetRun = existingRuns.find(
+        (r) => r.runNumber === targetRunNumber
+      );
+      const targetRunHasSlips = Boolean(
+        existingTargetRun &&
+          existingTargetRun.slips.some((s) => s.legs.length > 0)
+      );
+
+      if (lockEnabled && !forceRegenerate && targetRunHasSlips) {
+        setSelectedDate(scanDate);
+        setDailyLockNotice(
+          `Kept locked Run ${targetRunNumber} slips (${
+            existingTargetRun?.lockedAtEAT ||
+            existingCard?.lockedFirstPredictionAtEAT ||
+            existingCard?.generatedAtEAT
+          }). You can run & lock a 2nd set of 5 slips or click Regen Run ${targetRunNumber}.`
+        );
+        if (isAutoRun) {
+          setAutoReadyBanner(
+            `Run ${targetRunNumber} predictions for ${scanDate} are locked and ready.`
+          );
+        }
+        return;
+      }
+
+      const excludeMatches =
+        targetRunNumber === 2
+          ? existingRuns
+              .filter((r) => r.runNumber !== 2)
+              .flatMap((r) =>
+                r.slips.flatMap((s) => s.legs.map((l) => l.match.trim()))
+              )
+              .filter(Boolean)
+          : [];
+
+      setDailyLockNotice(null);
+
       const effectiveSearchMode =
         options?.overrideConfig?.searchMode ??
         (isAutoRun && schedulerSettings.autoDeepSearch !== false
@@ -468,6 +592,8 @@ export default function App() {
         }
       }
 
+      const enabledWebsites = referenceWebsites.filter((w) => w.enabled);
+
       isGeneratingRef.current = true;
       setIsGenerating(true);
       setErrorMessage(null);
@@ -491,6 +617,15 @@ export default function App() {
               teamName: b.teamName,
               note: b.note,
             })),
+            referenceWebsites: enabledWebsites.map((w) => ({
+              label: w.label,
+              url: w.url,
+              enabled: w.enabled,
+              note: w.note,
+            })),
+            forceRegenerate: forceRegenerate || targetRunNumber === 2,
+            runNumber: targetRunNumber,
+            excludeMatches,
             targetDate: scanDate,
           }),
         });
@@ -521,15 +656,82 @@ export default function App() {
           );
         }
 
-        setLedger((prev) => ({
-          ...prev,
-          [generatedCard.dateEAT]: generatedCard,
-        }));
+        if (
+          Array.isArray(generatedCard.redFlagFixtures) &&
+          generatedCard.redFlagFixtures.length > 0
+        ) {
+          setRedFlagFixtures(generatedCard.redFlagFixtures);
+        }
+
+        setLedger((prev) => {
+          const prevCard = prev[generatedCard.dateEAT];
+          const prevRuns = prevCard ? getCardRuns(prevCard) : [];
+          const lockedAtEAT =
+            generatedCard.lockedFirstPredictionAtEAT ||
+            generatedCard.generatedAtEAT;
+          const newBatch: SlipRunBatch = {
+            runNumber: targetRunNumber,
+            runLabel:
+              targetRunNumber === 1
+                ? 'Run 1 · Initial 5 Slips'
+                : 'Run 2 · Second 5 Slips',
+            generatedAtEAT: generatedCard.generatedAtEAT,
+            lockedAtEAT,
+            isLocked: true,
+            providerUsed: generatedCard.providerUsed,
+            searchModeUsed: generatedCard.searchModeUsed,
+            promptModeUsed: generatedCard.promptModeUsed,
+            latencyMs: generatedCard.latencyMs,
+            briefing: generatedCard.briefing,
+            slips: generatedCard.slips,
+            sources: generatedCard.sources,
+          };
+
+          const mergedRuns = [
+            ...prevRuns.filter((r) => r.runNumber !== targetRunNumber),
+            newBatch,
+          ].sort((a, b) => a.runNumber - b.runNumber);
+
+          const primaryRun =
+            mergedRuns.find((r) => r.runNumber === 1) ?? mergedRuns[0];
+
+          const mergedRedFlagFixtures = [
+            ...(prevCard?.redFlagFixtures ?? []),
+            ...(generatedCard.redFlagFixtures ?? []),
+          ].filter(
+            (item, index, arr) =>
+              arr.findIndex(
+                (x) =>
+                  x.teamName.toLowerCase() === item.teamName.toLowerCase() &&
+                  x.match.toLowerCase() === item.match.toLowerCase()
+              ) === index
+          );
+
+          const updatedCard: DailySharkCard = {
+            ...(prevCard ?? generatedCard),
+            ...generatedCard,
+            slips: primaryRun ? primaryRun.slips : generatedCard.slips,
+            runs: mergedRuns,
+            isFirstPredictionLocked: true,
+            lockedFirstPredictionAtEAT:
+              prevCard?.lockedFirstPredictionAtEAT || lockedAtEAT,
+            redFlagFixtures: mergedRedFlagFixtures,
+          };
+
+          return {
+            ...prev,
+            [generatedCard.dateEAT]: updatedCard,
+          };
+        });
         setSelectedDate(generatedCard.dateEAT);
         savePendingScanQueue(null);
         setQueuedOfflineDate(null);
 
-        if (isAutoRun) {
+        if (targetRunNumber === 2) {
+          const run2Text = `Run 2 (5 fresh slips) is now locked & saved alongside Run 1 for ${generatedCard.dateEAT}.`;
+          setDailyLockNotice(run2Text);
+          setAutoReadyBanner(run2Text);
+        } else if (isAutoRun) {
           setSchedulerSettings((prev) => ({
             ...prev,
             lastAutoRunDateEAT: generatedCard.dateEAT,
@@ -537,11 +739,11 @@ export default function App() {
           const promptDesc =
             effectiveCustomPrompt.trim().length > 0
               ? 'using your AI instruction prompt'
-              : 'using default strategy';
-          const readyText = `Charles, your 5 daily slips (${
+              : 'using 3-phase strategy';
+          const readyText = `Charles, your Run 1 (5 daily slips, ${
             effectiveSearchMode === 'deep' ? 'Deep Search' : 'Fast Search'
-          }, ${promptDesc}) are ready.`;
-          triggerSlipsReadyNotification('Shark Syndicator · Auto-Start Ready', readyText);
+          }, ${promptDesc}) is locked and ready.`;
+          triggerSlipsReadyNotification("Shark's Daily Slips · Auto-Run Ready", readyText);
           setAutoReadyBanner(readyText);
         }
       } catch (err: unknown) {
@@ -573,8 +775,11 @@ export default function App() {
       customMatchesToday,
       favoriteMarkets,
       favoriteTeams,
+      ledger,
       redFlagBlacklist,
+      referenceWebsites,
       schedulerSettings.autoDeepSearch,
+      schedulerSettings.lockFirstPredictionOfDay,
       selectedDate,
       selectedProvider,
     ]
@@ -594,35 +799,41 @@ export default function App() {
     });
   }, [isOnline, runSharkCardScan]);
 
-  // Auto-Start on Launch & Daily 08:00 AM EAT Auto-Scheduler loop (waits for IndexedDB prompt hydration)
+  // Fixed Auto-Start & Configurable Daily EAT Auto-Scheduler loop
+  // (No persistent lastAutoAttemptDateEAT lock across reloads — uses in-memory key reset when schedule time changes)
   useEffect(() => {
     if (!isIdbHydrated) return;
 
     const checkSchedule = () => {
       if (isGeneratingRef.current) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
 
-      const clock = getEatClockParts(new Date());
+      const scheduledTime = parseScheduledTimeEAT(
+        schedulerSettings.autoRunTimeEAT
+      ).normalized;
+      const clock = getEatClockParts(new Date(), scheduledTime);
+
       const shouldStartOnLaunch = schedulerSettings.autoStartOnLaunch !== false;
       const shouldStartOnSchedule =
-        schedulerSettings.autoRunEnabled && clock.isAfter0800EAT;
+        schedulerSettings.autoRunEnabled && clock.isAfterScheduledEAT;
 
       if (!shouldStartOnLaunch && !shouldStartOnSchedule) return;
 
       const currentTodayCard = ledger[clock.dateEAT];
       const alreadyHasSlips = Boolean(
-        currentTodayCard && currentTodayCard.slips.some((s) => s.legs.length > 0)
+        currentTodayCard &&
+          getCardRuns(currentTodayCard).some((r) =>
+            r.slips.some((s) => s.legs.length > 0)
+          )
       );
-
       if (alreadyHasSlips) return;
-      if (schedulerSettings.lastAutoRunDateEAT === clock.dateEAT) return;
-      if (schedulerSettings.lastAutoAttemptDateEAT === clock.dateEAT) return;
-      if (autoAttemptedDateRef.current === clock.dateEAT) return;
 
-      autoAttemptedDateRef.current = clock.dateEAT;
-      setSchedulerSettings((prev) => ({
-        ...prev,
-        lastAutoAttemptDateEAT: clock.dateEAT,
-      }));
+      const attemptKey = `${clock.dateEAT}|${scheduledTime}|${
+        shouldStartOnSchedule ? 'sched' : 'launch'
+      }`;
+      if (autoAttemptedKeyRef.current === attemptKey) return;
+
+      autoAttemptedKeyRef.current = attemptKey;
       void runSharkCardScan({
         targetDate: clock.dateEAT,
         isAutoRun: true,
@@ -638,22 +849,25 @@ export default function App() {
     return () => window.clearInterval(interval);
   }, [
     isIdbHydrated,
+    isOnline,
     ledger,
     runSharkCardScan,
     schedulerSettings.autoDeepSearch,
     schedulerSettings.autoRunEnabled,
+    schedulerSettings.autoRunTimeEAT,
     schedulerSettings.autoStartOnLaunch,
-    schedulerSettings.lastAutoAttemptDateEAT,
-    schedulerSettings.lastAutoRunDateEAT,
   ]);
 
   async function handleEnableNotifications() {
     const result = await requestNotificationPermission();
     setNotificationPermission(result);
+    const scheduledTime = parseScheduledTimeEAT(
+      schedulerSettings.autoRunTimeEAT
+    ).normalized;
     if (result === 'granted') {
       triggerSlipsReadyNotification(
-        'Shark Syndicator Notifications Active',
-        'Daily 08:00 AM EAT slip alerts are enabled for Charles.'
+        "Shark's Daily Slips Notifications Active",
+        `Daily ${scheduledTime} EAT slip alerts are enabled for Charles.`
       );
     } else {
       playAlertChime();
@@ -662,16 +876,29 @@ export default function App() {
 
   function handleTestChime() {
     triggerSlipsReadyNotification(
-      'Shark Syndicator · Alert Test',
+      "Shark's Daily Slips · Alert Test",
       'Charles, your 5 daily slips and wager amounts are ready.'
     );
     setAutoReadyBanner('Charles, your 5 daily slips and wager amounts are ready.');
   }
 
+  function handleSaveScheduleTime(timeEAT: string) {
+    const clean = parseScheduledTimeEAT(timeEAT).normalized;
+    autoAttemptedKeyRef.current = null;
+    setSchedulerSettings((prev) => ({
+      ...prev,
+      autoRunTimeEAT: clean,
+      autoRunEnabled: true,
+      lastAutoAttemptDateEAT: null,
+    }));
+  }
+
   function handleToggleAutoRun() {
+    autoAttemptedKeyRef.current = null;
     setSchedulerSettings((prev) => ({
       ...prev,
       autoRunEnabled: !prev.autoRunEnabled,
+      lastAutoAttemptDateEAT: null,
     }));
   }
 
@@ -683,24 +910,74 @@ export default function App() {
   }
 
   function handleToggleAutoStartOnLaunch() {
+    autoAttemptedKeyRef.current = null;
     setSchedulerSettings((prev) => ({
       ...prev,
       autoStartOnLaunch: prev.autoStartOnLaunch === false,
+      lastAutoAttemptDateEAT: null,
     }));
+  }
+
+  function handleToggleLockFirstPrediction() {
+    setSchedulerSettings((prev) => ({
+      ...prev,
+      lockFirstPredictionOfDay: prev.lockFirstPredictionOfDay === false,
+    }));
+  }
+
+  function handleTestAutoRunNow() {
+    autoAttemptedKeyRef.current = null;
+    setErrorMessage(null);
+    setActivePanel('slips');
+    void runSharkCardScan({
+      targetDate: todayEAT,
+      isAutoRun: true,
+      overrideConfig:
+        schedulerSettings.autoDeepSearch !== false
+          ? { searchMode: 'deep' }
+          : undefined,
+    });
+  }
+
+  function handleForceRegenerateFresh(
+    dateToRegen: string = selectedDate,
+    runNumber: 1 | 2 = 1
+  ) {
+    autoAttemptedKeyRef.current = null;
+    setDailyLockNotice(null);
+    setActivePanel('slips');
+    void runSharkCardScan({
+      targetDate: dateToRegen,
+      runNumber,
+      isAutoRun: false,
+      forceRegenerate: true,
+    });
+  }
+
+  function handleRunSecondSet(targetDate: string = selectedDate) {
+    autoAttemptedKeyRef.current = null;
+    setDailyLockNotice(null);
+    setActivePanel('slips');
+    void runSharkCardScan({
+      targetDate,
+      runNumber: 2,
+      isAutoRun: false,
+      forceRegenerate: true,
+    });
   }
 
   function handleAddFavoriteTeam(team: string, bestMarket?: string) {
     const trimmed = team.trim();
     if (!trimmed) return;
 
-    const blockedHit = redFlagBlacklist.find((b) =>
+    // If team was previously Red-Flagged, allow clean 1-click swap into Favorites
+    const wasBlacklisted = redFlagBlacklist.some((b) =>
       matchesBlacklistedTeam(trimmed, b.teamName)
     );
-    if (blockedHit) {
-      setBlockedAlerts((prev) =>
-        Array.from(new Set([...prev, blockedHit.teamName]))
+    if (wasBlacklisted) {
+      setRedFlagBlacklist((prev) =>
+        prev.filter((b) => !matchesBlacklistedTeam(trimmed, b.teamName))
       );
-      return;
     }
 
     setFavoriteTeams((prev) => {
@@ -827,21 +1104,77 @@ export default function App() {
     setRedFlagBlacklist((prev) => prev.filter((item) => item.id !== id));
   }
 
+  function handleToggleRedFlagTeam(teamName: string) {
+    const clean = teamName.trim();
+    if (!clean) return;
+    const existing = redFlagBlacklist.find((b) =>
+      matchesBlacklistedTeam(clean, b.teamName)
+    );
+    if (existing) {
+      handleRemoveRedFlag(existing.id);
+    } else {
+      handleAddRedFlag(clean, '');
+    }
+  }
+
+  function handleAddWebsite(label: string, url: string, note: string) {
+    const newSite: ReferenceWebsite = {
+      id: `ref-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      label,
+      url,
+      enabled: true,
+      note: note || undefined,
+    };
+    setReferenceWebsites((prev) => {
+      const filtered = prev.filter(
+        (site) => site.url.toLowerCase() !== url.toLowerCase()
+      );
+      return [newSite, ...filtered];
+    });
+  }
+
+  function handleToggleWebsite(id: string) {
+    setReferenceWebsites((prev) =>
+      prev.map((site) =>
+        site.id === id ? { ...site, enabled: !site.enabled } : site
+      )
+    );
+  }
+
+  function handleRemoveWebsite(id: string) {
+    setReferenceWebsites((prev) => prev.filter((site) => site.id !== id));
+  }
+
+  function handleResetDefaultWebsites() {
+    setReferenceWebsites(DEFAULT_REFERENCE_WEBSITES);
+  }
+
   function handleSetSlipStatus(
     date: string,
     slipNumber: SlipNumber,
-    status: SlipStatus
+    status: SlipStatus,
+    runNumber: 1 | 2 = 1
   ) {
     setLedger((prev) => {
       const existing = prev[date];
       if (!existing) return prev;
+      const runs = getCardRuns(existing).map((run) =>
+        run.runNumber === runNumber
+          ? {
+              ...run,
+              slips: run.slips.map((slip) =>
+                slip.slipNumber === slipNumber ? { ...slip, status } : slip
+              ),
+            }
+          : run
+      );
+      const primaryRun = runs.find((r) => r.runNumber === 1) ?? runs[0];
       return {
         ...prev,
         [date]: {
           ...existing,
-          slips: existing.slips.map((slip) =>
-            slip.slipNumber === slipNumber ? { ...slip, status } : slip
-          ),
+          runs,
+          slips: primaryRun ? primaryRun.slips : existing.slips,
         },
       };
     });
@@ -851,18 +1184,29 @@ export default function App() {
     date: string,
     slipNumber: SlipNumber,
     field: 'stakeKES' | 'totalSlipOdds',
-    value: number
+    value: number,
+    runNumber: 1 | 2 = 1
   ) {
     setLedger((prev) => {
       const existing = prev[date];
       if (!existing) return prev;
+      const runs = getCardRuns(existing).map((run) =>
+        run.runNumber === runNumber
+          ? {
+              ...run,
+              slips: run.slips.map((slip) =>
+                slip.slipNumber === slipNumber ? { ...slip, [field]: value } : slip
+              ),
+            }
+          : run
+      );
+      const primaryRun = runs.find((r) => r.runNumber === 1) ?? runs[0];
       return {
         ...prev,
         [date]: {
           ...existing,
-          slips: existing.slips.map((slip) =>
-            slip.slipNumber === slipNumber ? { ...slip, [field]: value } : slip
-          ),
+          runs,
+          slips: primaryRun ? primaryRun.slips : existing.slips,
         },
       };
     });
@@ -891,6 +1235,7 @@ export default function App() {
       favoriteTeams,
       favoriteMarkets,
       redFlagBlacklist,
+      referenceWebsites,
       customMatchesToday,
       schedulerSettings,
       aiConfig,
@@ -913,6 +1258,9 @@ export default function App() {
         setFavoriteTeams(parsed.favoriteTeams);
         setFavoriteMarkets(parsed.favoriteMarkets ?? {});
         setRedFlagBlacklist(parsed.redFlagBlacklist);
+        if (parsed.referenceWebsites && parsed.referenceWebsites.length > 0) {
+          setReferenceWebsites(parsed.referenceWebsites);
+        }
         setCustomMatchesToday(parsed.customMatchesToday ?? '');
         if (parsed.schedulerSettings) {
           setSchedulerSettings(parsed.schedulerSettings);
@@ -934,13 +1282,18 @@ export default function App() {
       <HeaderBar
         activePanel={activePanel}
         onSelectPanel={setActivePanel}
-        hasExportableCard={Boolean(activeCard && activeCard.slips.length > 0)}
+        hasExportableCard={Boolean(
+          activeCard &&
+            getCardRuns(activeCard).some((r) =>
+              r.slips.some((s) => s.legs.length > 0)
+            )
+        )}
         onExportCsv={handleExportCsv}
         isOnline={isOnline}
       />
 
       <main className="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-8">
-        {/* Global Auto-Ready Banner (visible across any panel when triggered) */}
+        {/* Global Auto-Ready Banner */}
         {autoReadyBanner && activePanel !== 'scheduler' && (
           <div
             role="status"
@@ -965,6 +1318,7 @@ export default function App() {
         {activePanel === 'slips' && (
           <SlipsDashboard
             activeCard={activeCard}
+            teamCatalog={teamCatalog}
             selectedDate={selectedDate}
             onChangeDate={setSelectedDate}
             selectedProvider={selectedProvider}
@@ -972,19 +1326,29 @@ export default function App() {
             aiConfig={aiConfig}
             onChangeAiConfig={setAiConfig}
             providerAvailability={providerAvailability}
+            redFlagFixtures={redFlagFixtures}
+            lockFirstPredictionOfDay={schedulerSettings.lockFirstPredictionOfDay !== false}
             isGenerating={isGenerating}
             isOnline={isOnline}
             errorMessage={errorMessage}
-            onGenerate={() => void runSharkCardScan({ targetDate: selectedDate })}
+            dailyLockNotice={dailyLockNotice}
+            onGenerate={() =>
+              void runSharkCardScan({ targetDate: selectedDate, runNumber: 1 })
+            }
+            onRunSecondSet={() => handleRunSecondSet(selectedDate)}
+            onForceRegenerate={() => handleForceRegenerateFresh(selectedDate, 1)}
+            onRegenerateRun={(runNum) =>
+              handleForceRegenerateFresh(selectedDate, runNum)
+            }
             onExportCsv={handleExportCsv}
-            onSetSlipStatus={(slipNumber, status) =>
-              handleSetSlipStatus(selectedDate, slipNumber, status)
+            onSetSlipStatus={(slipNumber, status, runNum = 1) =>
+              handleSetSlipStatus(selectedDate, slipNumber, status, runNum)
             }
             onOpenPanel={setActivePanel}
           />
         )}
 
-        {/* PANEL 2: Favorite Teams & Personal Red-Flag Blacklist */}
+        {/* PANEL 2: Favorites, Red-Flag Caveats, Reference Websites & Global Teams */}
         {activePanel === 'teams' && (
           <div className="pb-12">
             <TeamsAndBlacklistPanel
@@ -1001,15 +1365,46 @@ export default function App() {
               customMatchesToday={customMatchesToday}
               onChangeCustomMatchesToday={handleChangeCustomMatchesToday}
               redFlagBlacklist={redFlagBlacklist}
+              redFlagFixtures={redFlagFixtures}
+              isCheckingRedFlagFixtures={isCheckingRedFlagFixtures}
+              onRefreshRedFlagFixtures={() => void refreshRedFlagFixtures()}
               onAddRedFlag={handleAddRedFlag}
               onRemoveRedFlag={handleRemoveRedFlag}
+              onToggleRedFlagTeam={handleToggleRedFlagTeam}
+              referenceWebsites={referenceWebsites}
+              onAddWebsite={handleAddWebsite}
+              onToggleWebsite={handleToggleWebsite}
+              onRemoveWebsite={handleRemoveWebsite}
+              onResetDefaultWebsites={handleResetDefaultWebsites}
               blockedAlerts={blockedAlerts}
               onDismissBlockedAlerts={() => setBlockedAlerts([])}
             />
           </div>
         )}
 
-        {/* PANEL 3: Bankroll KPIs, Dual Comparison Calendars, Ledger & Portfolio Table */}
+        {/* PANEL 3: Dedicated Auto-Run Time & Daily Lock Tab */}
+        {activePanel === 'autorun' && (
+          <AutoRunTimePanel
+            schedulerSettings={schedulerSettings}
+            aiConfig={aiConfig}
+            isGenerating={isGenerating}
+            isOnline={isOnline}
+            hasTodaySlips={hasTodaySlips}
+            todayLockedAtEAT={
+              todayCard?.lockedFirstPredictionAtEAT || todayCard?.generatedAtEAT
+            }
+            onSaveScheduleTime={handleSaveScheduleTime}
+            onToggleAutoRun={handleToggleAutoRun}
+            onToggleAutoStartOnLaunch={handleToggleAutoStartOnLaunch}
+            onToggleAutoDeepSearch={handleToggleAutoDeepSearch}
+            onToggleLockFirstPrediction={handleToggleLockFirstPrediction}
+            onTestAutoRunNow={handleTestAutoRunNow}
+            onForceRegenerateFresh={() => handleForceRegenerateFresh(todayEAT)}
+            onOpenITPanel={() => setActivePanel('it')}
+          />
+        )}
+
+        {/* PANEL 4: Bankroll KPIs, Dual Comparison Calendars, Ledger & Portfolio Table */}
         {activePanel === 'bankroll' && (
           <div>
             <KpiBar
@@ -1023,6 +1418,10 @@ export default function App() {
               ledger={ledger}
               selectedDate={selectedDate}
               onSelectDate={setSelectedDate}
+              onOpenSlipsForDate={(dateToOpen) => {
+                setSelectedDate(dateToOpen);
+                setActivePanel('slips');
+              }}
               onSetSlipStatus={handleSetSlipStatus}
               onUpdateSlipField={handleUpdateSlipField}
               onInitManualDay={handleInitManualDay}
@@ -1032,16 +1431,18 @@ export default function App() {
               activeCard={activeCard}
               selectedDate={selectedDate}
               isGenerating={isGenerating}
-              onGenerate={() => void runSharkCardScan({ targetDate: selectedDate })}
+              onGenerate={() =>
+                void runSharkCardScan({ targetDate: selectedDate, runNumber: 1 })
+              }
               onExportCsv={handleExportCsv}
-              onSetSlipStatus={(slipNumber, status) =>
-                handleSetSlipStatus(selectedDate, slipNumber, status)
+              onSetSlipStatus={(slipNumber, status, runNum = 1) =>
+                handleSetSlipStatus(selectedDate, slipNumber, status, runNum)
               }
             />
           </div>
         )}
 
-        {/* PANEL 4: 08:00 AM EAT Auto-Scheduler, Notifications & Execution Briefing */}
+        {/* PANEL 5: Auto-Scheduler, Notifications & Execution Briefing */}
         {activePanel === 'scheduler' && (
           <div className="pb-12">
             <AutoSchedulerPanel
@@ -1051,6 +1452,7 @@ export default function App() {
               onChangeProvider={setSelectedProvider}
               providerAvailability={providerAvailability}
               autoRunEnabled={schedulerSettings.autoRunEnabled}
+              autoRunTimeEAT={schedulerSettings.autoRunTimeEAT}
               onToggleAutoRun={handleToggleAutoRun}
               autoDeepSearch={schedulerSettings.autoDeepSearch !== false}
               onToggleAutoDeepSearch={handleToggleAutoDeepSearch}
@@ -1058,6 +1460,8 @@ export default function App() {
               onToggleAutoStartOnLaunch={handleToggleAutoStartOnLaunch}
               aiConfig={aiConfig}
               onOpenITPanel={() => setActivePanel('it')}
+              onOpenAutoRunTimeTab={() => setActivePanel('autorun')}
+              onTestAutoRunNow={handleTestAutoRunNow}
               notificationPermission={notificationPermission}
               onEnableNotifications={handleEnableNotifications}
               onTestChime={handleTestChime}
@@ -1084,7 +1488,7 @@ export default function App() {
           </div>
         )}
 
-        {/* PANEL 5: IT & AI API Integration Console */}
+        {/* PANEL 6: IT & AI API Integration Console */}
         {activePanel === 'it' && (
           <ITIntegrationPanel
             selectedProvider={selectedProvider}
@@ -1098,6 +1502,10 @@ export default function App() {
             isTestingConnection={isTestingConnection}
             connectionTestResult={connectionTestResult}
             onRunConnectionTest={() => void handleRunConnectionTest()}
+            referenceWebsitesCount={
+              referenceWebsites.filter((w) => w.enabled).length
+            }
+            onOpenReferenceWebsites={() => setActivePanel('teams')}
             onSaveAndRunDeepSearch={(savedConfig) => {
               setActivePanel('slips');
               void runSharkCardScan({

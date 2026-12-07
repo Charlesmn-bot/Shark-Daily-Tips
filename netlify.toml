@@ -32,6 +32,16 @@
   status = 200
 
 [[redirects]]
+  from = "/api/teams/red-flag-fixtures"
+  to = "/.netlify/functions/red-flag-fixtures"
+  status = 200
+
+[[redirects]]
+  from = "/api/odds/live"
+  to = "/.netlify/functions/live-odds"
+  status = 200
+
+[[redirects]]
   from = "/*"
   to = "/index.html"
   status = 200

@@ -66,7 +66,7 @@ export function playAlertChime(): void {
 }
 
 export function triggerSlipsReadyNotification(
-  title: string = 'Shark Syndicator · 08:00 AM EAT',
+  title: string = "Shark's Daily Slips · 08:00 AM EAT",
   body: string = 'Charles, your 5 daily slips and wager amounts are ready.'
 ): boolean {
   playAlertChime();

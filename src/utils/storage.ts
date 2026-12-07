@@ -4,8 +4,10 @@ import {
   DAILY_DEPOSIT_BASELINE_KES,
   DailySharkCard,
   RedFlagEntry,
+  ReferenceWebsite,
   SchedulerSettings,
   TIER_BLUEPRINTS,
+  parseScheduledTimeEAT,
 } from '../types/shark';
 
 const LEDGER_STORAGE_KEY = 'shark_syndicator_ledger_v1';
@@ -16,6 +18,7 @@ const CUSTOM_MATCHES_STORAGE_KEY = 'shark_syndicator_custom_matches_v1';
 const SCHEDULER_STORAGE_KEY = 'shark_syndicator_scheduler_v1';
 const PROVIDER_STORAGE_KEY = 'shark_syndicator_ai_provider_v1';
 const AI_CONFIG_STORAGE_KEY = 'shark_syndicator_ai_config_v1';
+const REFERENCE_WEBSITES_STORAGE_KEY = 'shark_syndicator_reference_websites_v1';
 
 export function loadSelectedProvider(): AiProvider {
   try {
@@ -194,14 +197,122 @@ export function saveCustomMatchesToday(value: string): void {
   }
 }
 
+export const DEFAULT_REFERENCE_WEBSITES: ReferenceWebsite[] = [
+  {
+    id: 'ref-forebet',
+    label: 'Forebet Predictions',
+    url: 'https://www.forebet.com',
+    enabled: true,
+    note: 'Mathematical probabilities, weather & form',
+  },
+  {
+    id: 'ref-sofascore',
+    label: 'Sofascore',
+    url: 'https://www.sofascore.com',
+    enabled: true,
+    note: 'Live lineups, player ratings & injuries',
+  },
+  {
+    id: 'ref-flashscore',
+    label: 'Flashscore',
+    url: 'https://www.flashscore.com',
+    enabled: true,
+    note: 'Live fixtures, H2H & kickoff times',
+  },
+  {
+    id: 'ref-signalodds',
+    label: 'SignalOdds',
+    url: 'https://www.signalodds.com',
+    enabled: true,
+    note: 'Odds movement & value signals',
+  },
+  {
+    id: 'ref-betmine',
+    label: 'BetMine',
+    url: 'https://www.betmine.com',
+    enabled: true,
+    note: 'Match statistics & trends',
+  },
+  {
+    id: 'ref-whoscored',
+    label: 'WhoScored',
+    url: 'https://www.whoscored.com',
+    enabled: true,
+    note: 'Team news, tactical previews & absences',
+  },
+  {
+    id: 'ref-fotmob',
+    label: 'FotMob',
+    url: 'https://www.fotmob.com',
+    enabled: true,
+    note: 'Confirmed lineups, xG ratings & player availability',
+  },
+];
+
+export function isValidPublicHttpUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return false;
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (
+      !host ||
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '0.0.0.0' ||
+      host === '::1' ||
+      host.startsWith('10.') ||
+      host.startsWith('192.168.') ||
+      host.startsWith('169.254.') ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+    ) {
+      return false;
+    }
+    return host.includes('.');
+  } catch {
+    return false;
+  }
+}
+
+export function loadReferenceWebsites(): ReferenceWebsite[] {
+  try {
+    const raw = localStorage.getItem(REFERENCE_WEBSITES_STORAGE_KEY);
+    if (!raw) return DEFAULT_REFERENCE_WEBSITES;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return DEFAULT_REFERENCE_WEBSITES;
+    const valid = parsed.filter(
+      (item): item is ReferenceWebsite =>
+        Boolean(item) &&
+        typeof item.id === 'string' &&
+        typeof item.label === 'string' &&
+        typeof item.url === 'string' &&
+        isValidPublicHttpUrl(item.url)
+    );
+    return valid.length > 0 ? valid : DEFAULT_REFERENCE_WEBSITES;
+  } catch {
+    return DEFAULT_REFERENCE_WEBSITES;
+  }
+}
+
+export function saveReferenceWebsites(websites: ReferenceWebsite[]): void {
+  try {
+    localStorage.setItem(REFERENCE_WEBSITES_STORAGE_KEY, JSON.stringify(websites));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function loadSchedulerSettings(): SchedulerSettings {
   try {
     const raw = localStorage.getItem(SCHEDULER_STORAGE_KEY);
     if (!raw) {
       return {
         autoRunEnabled: true,
+        autoRunTimeEAT: '08:00',
         autoDeepSearch: true,
         autoStartOnLaunch: true,
+        lockFirstPredictionOfDay: true,
         lastAutoRunDateEAT: null,
         lastAutoAttemptDateEAT: null,
       };
@@ -209,16 +320,20 @@ export function loadSchedulerSettings(): SchedulerSettings {
     const parsed = JSON.parse(raw) as Partial<SchedulerSettings>;
     return {
       autoRunEnabled: parsed.autoRunEnabled ?? true,
+      autoRunTimeEAT: parseScheduledTimeEAT(parsed.autoRunTimeEAT).normalized,
       autoDeepSearch: parsed.autoDeepSearch ?? true,
       autoStartOnLaunch: parsed.autoStartOnLaunch ?? true,
+      lockFirstPredictionOfDay: parsed.lockFirstPredictionOfDay ?? true,
       lastAutoRunDateEAT: parsed.lastAutoRunDateEAT ?? null,
       lastAutoAttemptDateEAT: parsed.lastAutoAttemptDateEAT ?? null,
     };
   } catch {
     return {
       autoRunEnabled: true,
+      autoRunTimeEAT: '08:00',
       autoDeepSearch: true,
       autoStartOnLaunch: true,
+      lockFirstPredictionOfDay: true,
       lastAutoRunDateEAT: null,
       lastAutoAttemptDateEAT: null,
     };

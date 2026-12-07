@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ChevronRight,
   Download,
+  Lock,
   Search,
   Sparkles,
 } from 'lucide-react';
@@ -12,6 +13,7 @@ import {
   SlipStatus,
   TIER_BLUEPRINTS,
   formatKES,
+  getCardRuns,
 } from '../types/shark';
 
 interface PortfolioSectionProps {
@@ -20,7 +22,11 @@ interface PortfolioSectionProps {
   isGenerating: boolean;
   onGenerate: () => void;
   onExportCsv: () => void;
-  onSetSlipStatus: (slipNumber: SlipNumber, status: SlipStatus) => void;
+  onSetSlipStatus: (
+    slipNumber: SlipNumber,
+    status: SlipStatus,
+    runNumber?: 1 | 2
+  ) => void;
 }
 
 type FilterTab = 'ALL' | SlipNumber;
@@ -34,14 +40,23 @@ export function PortfolioSection({
   onSetSlipStatus,
 }: PortfolioSectionProps) {
   const [activeTab, setActiveTab] = useState<FilterTab>('ALL');
+  const [selectedRun, setSelectedRun] = useState<'ALL' | 1 | 2>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedLegIds, setExpandedLegIds] = useState<Record<string, boolean>>({});
+
+  const cardRuns = useMemo(
+    () => (activeCard ? getCardRuns(activeCard) : []),
+    [activeCard]
+  );
 
   const visibleRows = useMemo(() => {
     if (!activeCard) return [];
     const query = searchQuery.trim().toLowerCase();
 
     const rows: Array<{
+      rowKey: string;
+      runNumber: 1 | 2;
+      runLabel: string;
       slipNumber: SlipNumber;
       tierName: string;
       stakeKES: number;
@@ -58,42 +73,63 @@ export function PortfolioSection({
       rationale: string;
     }> = [];
 
-    for (const slip of activeCard.slips) {
-      if (activeTab !== 'ALL' && slip.slipNumber !== activeTab) continue;
-      for (const leg of slip.legs) {
-        if (
-          query &&
-          !leg.match.toLowerCase().includes(query) &&
-          !leg.primarySelection.toLowerCase().includes(query) &&
-          !slip.tierName.toLowerCase().includes(query)
-        ) {
-          continue;
+    for (const run of cardRuns) {
+      if (selectedRun !== 'ALL' && run.runNumber !== selectedRun) continue;
+      for (const slip of run.slips) {
+        if (activeTab !== 'ALL' && slip.slipNumber !== activeTab) continue;
+        for (const leg of slip.legs) {
+          if (
+            query &&
+            !leg.match.toLowerCase().includes(query) &&
+            !leg.primarySelection.toLowerCase().includes(query) &&
+            !slip.tierName.toLowerCase().includes(query)
+          ) {
+            continue;
+          }
+          rows.push({
+            rowKey: `r${run.runNumber}-${slip.slipNumber}-${leg.id}`,
+            runNumber: run.runNumber,
+            runLabel: run.runLabel,
+            slipNumber: slip.slipNumber,
+            tierName: slip.tierName,
+            stakeKES: slip.stakeKES,
+            totalSlipOdds: slip.totalSlipOdds,
+            confidenceRating: slip.confidenceRating,
+            status: slip.status,
+            isBonus: Boolean(slip.isBonus),
+            legId: `r${run.runNumber}-${leg.id}`,
+            date: leg.date || activeCard.dateEAT,
+            kickoffEAT: leg.kickoffEAT,
+            match: leg.match,
+            primarySelection: leg.primarySelection,
+            saferAlternative: leg.saferAlternative,
+            rationale: leg.rationale,
+          });
         }
-        rows.push({
-          slipNumber: slip.slipNumber,
-          tierName: slip.tierName,
-          stakeKES: slip.stakeKES,
-          totalSlipOdds: slip.totalSlipOdds,
-          confidenceRating: slip.confidenceRating,
-          status: slip.status,
-          isBonus: Boolean(slip.isBonus),
-          legId: leg.id,
-          date: leg.date || activeCard.dateEAT,
-          kickoffEAT: leg.kickoffEAT,
-          match: leg.match,
-          primarySelection: leg.primarySelection,
-          saferAlternative: leg.saferAlternative,
-          rationale: leg.rationale,
-        });
       }
     }
     return rows;
-  }, [activeCard, activeTab, searchQuery]);
+  }, [activeCard, cardRuns, activeTab, selectedRun, searchQuery]);
 
-  const activeSlipSummary = useMemo(() => {
-    if (!activeCard || activeTab === 'ALL') return null;
-    return activeCard.slips.find((s) => s.slipNumber === activeTab) ?? null;
-  }, [activeCard, activeTab]);
+  const activeSlipSummaries = useMemo(() => {
+    if (!activeCard || activeTab === 'ALL') return [];
+    const list: Array<{
+      runNumber: 1 | 2;
+      slip: DailySharkCard['slips'][number];
+    }> = [];
+    for (const run of cardRuns) {
+      if (selectedRun !== 'ALL' && run.runNumber !== selectedRun) continue;
+      const found = run.slips.find((s) => s.slipNumber === activeTab);
+      if (found) {
+        list.push({ runNumber: run.runNumber, slip: found });
+      }
+    }
+    return list;
+  }, [activeCard, cardRuns, activeTab, selectedRun]);
+
+  const hasAnyLegs = cardRuns.some((r) =>
+    r.slips.some((s) => s.legs.length > 0)
+  );
 
   const allExpanded =
     visibleRows.length > 0 && visibleRows.every((r) => Boolean(expandedLegIds[r.legId]));
@@ -122,14 +158,33 @@ export function PortfolioSection({
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h2 className="font-display text-xl font-bold tracking-tight text-white">
-            5-Slip + Weekly Longshot Portfolio
+            5-Slip + Dual-Run Portfolio
           </h2>
           <p className="mt-0.5 text-xs text-blue-100/90">
-            Click any leg row to expand its 2-sentence forensic Shark Rationale. Match titles exclude leagues; selections exclude individual leg odds.
+            Click any leg row to expand its forensic Shark Rationale. Supports both locked Run 1 and Run 2 sets for {selectedDate}.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {cardRuns.length > 1 && (
+            <div className="flex items-center rounded-lg border border-blue-400/40 bg-[#0B163B] p-0.5 text-xs font-semibold">
+              {(['ALL', 1, 2] as const).map((r) => (
+                <button
+                  key={String(r)}
+                  type="button"
+                  onClick={() => setSelectedRun(r)}
+                  className={`rounded-md px-2.5 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                    selectedRun === r
+                      ? 'bg-green-500 text-slate-950'
+                      : 'text-blue-100/80 hover:text-white'
+                  }`}
+                >
+                  {r === 'ALL' ? 'Both Runs' : `Run ${r}`}
+                </button>
+              ))}
+            </div>
+          )}
+
           <div className="relative">
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-blue-200/70"
@@ -206,66 +261,79 @@ export function PortfolioSection({
         })}
       </div>
 
-      {/* Selected Slip Quick Summary Strip */}
-      {activeSlipSummary && (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-blue-200 bg-white px-4 py-3 text-xs text-slate-900 shadow-md">
-          <div className="flex flex-wrap items-center gap-4 text-slate-700">
-            <span>
-              <strong className="font-bold text-slate-900">
-                Slip {activeSlipSummary.slipNumber}: {activeSlipSummary.tierName}
-              </strong>
-            </span>
-            <span aria-hidden="true" className="text-slate-300">
-              ·
-            </span>
-            <span>
-              Stake:{' '}
-              <strong className="font-mono text-slate-900 tabular-nums">
-                {formatKES(activeSlipSummary.stakeKES)}
-              </strong>
-            </span>
-            <span aria-hidden="true" className="text-slate-300">
-              ·
-            </span>
-            <span>
-              Total Odds:{' '}
-              <strong className="font-mono text-blue-900 tabular-nums">
-                {activeSlipSummary.totalSlipOdds.toFixed(2)}
-              </strong>
-            </span>
-            <span aria-hidden="true" className="text-slate-300">
-              ·
-            </span>
-            <span>
-              Potential Payout:{' '}
-              <strong className="font-mono text-green-700 tabular-nums">
-                {formatKES(activeSlipSummary.stakeKES * activeSlipSummary.totalSlipOdds)}
-              </strong>
-            </span>
-          </div>
+      {/* Selected Slip Quick Summary Strip (per Run) */}
+      {activeSlipSummaries.length > 0 && (
+        <div className="mt-3 space-y-2">
+          {activeSlipSummaries.map(({ runNumber, slip }) => (
+            <div
+              key={`summary-r${runNumber}-s${slip.slipNumber}`}
+              className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-blue-200 bg-white px-4 py-3 text-xs text-slate-900 shadow-md"
+            >
+              <div className="flex flex-wrap items-center gap-4 text-slate-700">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="inline-flex items-center gap-0.5 rounded bg-blue-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-blue-900">
+                    <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+                    R{runNumber}
+                  </span>
+                  <strong className="font-bold text-slate-900">
+                    Slip {slip.slipNumber}: {slip.tierName}
+                  </strong>
+                </span>
+                <span aria-hidden="true" className="text-slate-300">
+                  ·
+                </span>
+                <span>
+                  Stake:{' '}
+                  <strong className="font-mono text-slate-900 tabular-nums">
+                    {formatKES(slip.stakeKES)}
+                  </strong>
+                </span>
+                <span aria-hidden="true" className="text-slate-300">
+                  ·
+                </span>
+                <span>
+                  Total Odds:{' '}
+                  <strong className="font-mono text-blue-900 tabular-nums">
+                    {slip.totalSlipOdds.toFixed(2)}
+                  </strong>
+                </span>
+                <span aria-hidden="true" className="text-slate-300">
+                  ·
+                </span>
+                <span>
+                  Potential Payout:{' '}
+                  <strong className="font-mono text-green-700 tabular-nums">
+                    {formatKES(slip.stakeKES * slip.totalSlipOdds)}
+                  </strong>
+                </span>
+              </div>
 
-          <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
-            {(['WIN', 'LOSS', 'PENDING'] as SlipStatus[]).map((statusOption) => {
-              const active = activeSlipSummary.status === statusOption;
-              const style = active
-                ? statusOption === 'WIN'
-                  ? 'bg-green-600 text-white'
-                  : statusOption === 'LOSS'
-                    ? 'bg-red-600 text-white'
-                    : 'bg-amber-400 text-slate-950'
-                : 'text-slate-600 hover:text-slate-900';
-              return (
-                <button
-                  key={statusOption}
-                  type="button"
-                  onClick={() => onSetSlipStatus(activeSlipSummary.slipNumber, statusOption)}
-                  className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${style}`}
-                >
-                  {statusOption}
-                </button>
-              );
-            })}
-          </div>
+              <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+                {(['WIN', 'LOSS', 'PENDING'] as SlipStatus[]).map((statusOption) => {
+                  const active = slip.status === statusOption;
+                  const style = active
+                    ? statusOption === 'WIN'
+                      ? 'bg-green-600 text-white'
+                      : statusOption === 'LOSS'
+                        ? 'bg-red-600 text-white'
+                        : 'bg-amber-400 text-slate-950'
+                    : 'text-slate-600 hover:text-slate-900';
+                  return (
+                    <button
+                      key={statusOption}
+                      type="button"
+                      onClick={() =>
+                        onSetSlipStatus(slip.slipNumber, statusOption, runNumber)
+                      }
+                      className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${style}`}
+                    >
+                      {statusOption}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
         </div>
       )}
 
@@ -290,13 +358,13 @@ export function PortfolioSection({
               </div>
             ))}
           </div>
-        ) : !activeCard || activeCard.slips.every((s) => s.legs.length === 0) ? (
+        ) : !activeCard || !hasAnyLegs ? (
           <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
             <p className="font-display text-base font-bold text-slate-900">
               No Shark Card generated for {selectedDate} yet
             </p>
             <p className="mt-1.5 max-w-md text-xs leading-relaxed text-slate-600">
-              Saved favorites and custom teams are ready locally. Run an AI scan when online to populate all 5 daily slips plus Bonus Slip 6.
+              Saved favorites and custom teams are ready locally. Run an AI scan when online to populate Run 1 (5 Slips), then lock Run 2 for 5 more fresh picks.
             </p>
             <button
               type="button"
@@ -323,7 +391,7 @@ export function PortfolioSection({
                     Date
                   </th>
                   <th scope="col" className="px-3 py-3 whitespace-nowrap">
-                    Slip # &amp; Tier
+                    Run · Slip # &amp; Tier
                   </th>
                   <th scope="col" className="px-3 py-3 whitespace-nowrap">
                     Kick-Off (EAT)
@@ -349,7 +417,7 @@ export function PortfolioSection({
                 {visibleRows.map((row) => {
                   const isOpen = Boolean(expandedLegIds[row.legId]);
                   return (
-                    <Fragment key={row.legId}>
+                    <Fragment key={row.rowKey}>
                       <tr
                         onClick={() => toggleLeg(row.legId)}
                         className="cursor-pointer transition-colors hover:bg-blue-50/40"
@@ -376,6 +444,15 @@ export function PortfolioSection({
                           {row.date}
                         </td>
                         <td className="px-3 py-2.5 whitespace-nowrap">
+                          <span
+                            className={`mr-1.5 inline-block rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                              row.runNumber === 2
+                                ? 'bg-purple-100 text-purple-900'
+                                : 'bg-blue-100 text-blue-900'
+                            }`}
+                          >
+                            R{row.runNumber}
+                          </span>
                           <span className="font-semibold text-slate-900">
                             {row.isBonus
                               ? `Bonus Slip ${row.slipNumber}`

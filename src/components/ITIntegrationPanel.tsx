@@ -36,6 +36,8 @@ interface ITIntegrationPanelProps {
   connectionTestResult: AiConnectionTestResult | null;
   onRunConnectionTest: () => void;
   onSaveAndRunDeepSearch?: (savedConfig: AiConfigSettings) => void;
+  referenceWebsitesCount?: number;
+  onOpenReferenceWebsites?: () => void;
   lastScanLatencyMs?: number;
   lastProviderUsed?: string;
 }
@@ -79,6 +81,8 @@ export function ITIntegrationPanel({
   connectionTestResult,
   onRunConnectionTest,
   onSaveAndRunDeepSearch,
+  referenceWebsitesCount,
+  onOpenReferenceWebsites,
   lastScanLatencyMs,
   lastProviderUsed,
 }: ITIntegrationPanelProps) {
@@ -534,6 +538,24 @@ export function ITIntegrationPanel({
                     {lastProviderUsed}
                   </strong>
                 </p>
+              )}
+
+              {typeof referenceWebsitesCount === 'number' && onOpenReferenceWebsites && (
+                <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-blue-100 bg-blue-50/70 px-3 py-2 text-[11px] text-slate-700">
+                  <span>
+                    <strong className="text-slate-900">
+                      {referenceWebsitesCount} Reference Websites
+                    </strong>{' '}
+                    active for Phase 3 Deep Search
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onOpenReferenceWebsites}
+                    className="font-semibold text-blue-800 underline underline-offset-2 hover:text-blue-950"
+                  >
+                    Manage Sites
+                  </button>
+                </div>
               )}
             </div>
           </div>

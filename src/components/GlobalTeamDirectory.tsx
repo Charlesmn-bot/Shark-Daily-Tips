@@ -5,7 +5,7 @@ import {
   RefreshCw,
   Search,
   Shield,
-  ShieldAlert,
+  ShieldBan,
   X,
 } from 'lucide-react';
 import {
@@ -26,6 +26,7 @@ interface GlobalTeamDirectoryProps {
   isSyncing: boolean;
   onSyncCatalog: (forceRefresh?: boolean) => void;
   onToggleFavoriteTeam: (teamName: string) => void;
+  onToggleRedFlagTeam: (teamName: string) => void;
 }
 
 const CONTINENT_OPTIONS: Array<{ label: string; value: ContinentName | 'ALL' }> = [
@@ -88,6 +89,20 @@ export function TeamCrest({
   );
 }
 
+function normalizeSearchText(val: string): string {
+  return val
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+}
+
+function teamStartsWithPrefix(team: CatalogTeam, prefix: string): boolean {
+  if (!prefix) return false;
+  if (normalizeSearchText(team.name).startsWith(prefix)) return true;
+  return team.nicknames.some((nick) => normalizeSearchText(nick).startsWith(prefix));
+}
+
 export function GlobalTeamDirectory({
   catalog,
   favoriteTeams,
@@ -97,8 +112,11 @@ export function GlobalTeamDirectory({
   isSyncing,
   onSyncCatalog,
   onToggleFavoriteTeam,
+  onToggleRedFlagTeam,
 }: GlobalTeamDirectoryProps) {
   const [searchQuery, setSearchQuery] = useState('');
+  const [showBroadMatches, setShowBroadMatches] = useState(false);
+  const [dropdownDismissed, setDropdownDismissed] = useState(false);
   const [continentFilter, setContinentFilter] = useState<ContinentName | 'ALL'>('ALL');
   const [countryFilter, setCountryFilter] = useState<string>('ALL');
   const [leagueFilter, setLeagueFilter] = useState<string>('ALL');
@@ -110,9 +128,11 @@ export function GlobalTeamDirectory({
     [favoriteTeams]
   );
 
-  // Reset pagination whenever filters change
+  // Reset pagination & broad match flag whenever filters change
   useEffect(() => {
     setVisibleLimit(60);
+    setShowBroadMatches(false);
+    setDropdownDismissed(false);
   }, [searchQuery, continentFilter, countryFilter, leagueFilter, teamTypeFilter]);
 
   const countryOptions = useMemo(() => {
@@ -138,10 +158,10 @@ export function GlobalTeamDirectory({
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [catalog.teams, continentFilter, countryFilter, teamTypeFilter]);
 
-  const filteredTeams = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+  const { prefixMatches, broadMatches, filteredTeams, isPrefixActive } = useMemo(() => {
+    const q = normalizeSearchText(searchQuery);
 
-    return catalog.teams.filter((team: CatalogTeam) => {
+    const baseFiltered = catalog.teams.filter((team: CatalogTeam) => {
       if (continentFilter !== 'ALL' && team.continent !== continentFilter) {
         return false;
       }
@@ -158,30 +178,58 @@ export function GlobalTeamDirectory({
       if (teamTypeFilter !== 'ALL' && team.teamType !== teamTypeFilter) {
         return false;
       }
+      return true;
+    });
 
-      if (!q) return true;
+    if (!q) {
+      return {
+        prefixMatches: [] as CatalogTeam[],
+        broadMatches: [] as CatalogTeam[],
+        filteredTeams: baseFiltered,
+        isPrefixActive: false,
+      };
+    }
 
-      const haystack = [
-        team.name,
-        team.city,
-        team.country,
-        team.confederation,
-        team.continent,
-        team.league,
-        ...team.leagues,
-        ...team.nicknames,
-      ]
-        .join(' ')
-        .toLowerCase();
+    const prefix = baseFiltered.filter((team) => teamStartsWithPrefix(team, q));
+    const prefixIds = new Set(prefix.map((t) => t.id));
 
+    const contains = baseFiltered.filter((team) => {
+      if (prefixIds.has(team.id)) return false;
+      const haystack = normalizeSearchText(
+        [
+          team.name,
+          team.city,
+          team.country,
+          team.confederation,
+          team.continent,
+          team.league,
+          ...team.leagues,
+          ...team.nicknames,
+        ].join(' ')
+      );
       return haystack.includes(q);
     });
+
+    const usePrefixMode = q.length >= 3 && prefix.length > 0;
+    const activeList = usePrefixMode
+      ? showBroadMatches
+        ? [...prefix, ...contains]
+        : prefix
+      : [...prefix, ...contains];
+
+    return {
+      prefixMatches: prefix,
+      broadMatches: contains,
+      filteredTeams: activeList,
+      isPrefixActive: usePrefixMode,
+    };
   }, [
     catalog.teams,
     continentFilter,
     countryFilter,
     leagueFilter,
     searchQuery,
+    showBroadMatches,
     teamTypeFilter,
   ]);
 
@@ -223,12 +271,12 @@ export function GlobalTeamDirectory({
             <span>Global Football Teams Database</span>
           </h2>
           <p className="mt-0.5 text-xs text-slate-600">
-            Auto-populated clubs &amp; national teams across Premier League, La Liga, Serie A, Bundesliga, Ligue 1, Kenyan Premier League, MLS, CAF Champions League &amp; FIFA confederations.
+            Choose <strong>Favorite</strong> or <strong>Red-Flag</strong> directly on any club or national team across 90+ global leagues and FIFA confederations.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <span className="font-mono text-xs text-slate-500 tabular-nums">
+          <span className="font-mono text-xs font-semibold text-slate-700 tabular-nums">
             {catalog.teams.length.toLocaleString()} Teams · Synced {syncedLabel}
           </span>
 
@@ -242,7 +290,7 @@ export function GlobalTeamDirectory({
               className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`}
               aria-hidden="true"
             />
-            <span>{isSyncing ? 'Syncing API…' : 'Sync Latest Teams'}</span>
+            <span>{isSyncing ? 'Syncing Global Feeds…' : 'Sync Latest Teams'}</span>
           </button>
         </div>
       </div>
@@ -250,21 +298,24 @@ export function GlobalTeamDirectory({
       {/* Real-Time Search & Multi-Attribute Filter Controls */}
       <div className="mt-4 space-y-3">
         <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-12">
-          {/* Search Bar */}
+          {/* Search Bar with 3-Letter Prefix Auto-Population */}
           <div className="relative lg:col-span-5">
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
               aria-hidden="true"
             />
             <label htmlFor="global-team-search" className="sr-only">
-              Search teams by name, nickname, city, country, or league
+              Type first 3 letters to auto-populate teams, or search by city, country, or league
             </label>
             <input
               id="global-team-search"
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search team name, nickname, city, country, or league…"
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') setDropdownDismissed(true);
+              }}
+              placeholder="Type first 3 letters (e.g. Ars, Liv, Ken) to auto-populate…"
               className="w-full rounded-lg border border-blue-200 bg-slate-50 py-2 pl-9 pr-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
             />
             {searchQuery && (
@@ -276,6 +327,86 @@ export function GlobalTeamDirectory({
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
+            )}
+
+            {/* Instant 3-Letter Prefix Auto-Populate Suggestions */}
+            {isPrefixActive && !dropdownDismissed && (
+              <div className="absolute left-0 right-0 top-full z-20 mt-1 max-h-64 overflow-y-auto rounded-xl border border-blue-200 bg-white shadow-xl">
+                <div className="flex items-center justify-between border-b border-blue-100 bg-slate-50 px-3 py-1.5 text-[11px] font-semibold text-blue-900">
+                  <span>
+                    Teams starting with &ldquo;{searchQuery.trim()}&rdquo; ({prefixMatches.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setDropdownDismissed(true)}
+                    className="text-slate-500 hover:text-slate-900"
+                  >
+                    Hide
+                  </button>
+                </div>
+                <ul className="divide-y divide-slate-100">
+                  {prefixMatches.slice(0, 8).map((team) => {
+                    const isFav = favoriteSet.has(team.name.toLowerCase());
+                    const isBlacklisted = redFlagBlacklist.some((b) =>
+                      matchesBlacklistedTeam(team.name, b.teamName)
+                    );
+                    return (
+                      <li
+                        key={`ac-${team.id}`}
+                        className="flex items-center justify-between gap-2 px-3 py-2 text-xs hover:bg-blue-50/70"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSearchQuery(team.name);
+                            setDropdownDismissed(true);
+                          }}
+                          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                        >
+                          <TeamCrest
+                            name={team.name}
+                            crestUrl={team.crestUrl}
+                            size="sm"
+                          />
+                          <div className="min-w-0">
+                            <p className="truncate font-bold text-slate-900">
+                              {team.name}
+                            </p>
+                            <p className="truncate text-[10px] text-slate-500">
+                              {team.league} · {team.country}
+                            </p>
+                          </div>
+                        </button>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => onToggleFavoriteTeam(team.name)}
+                            className={`rounded border px-2 py-1 text-[10px] font-bold ${
+                              isFav
+                                ? 'border-green-700 bg-green-700 text-white'
+                                : 'border-blue-200 bg-white text-slate-700 hover:border-green-500'
+                            }`}
+                          >
+                            {isFav ? 'Fav' : 'Favorite'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onToggleRedFlagTeam(team.name)}
+                            className={`rounded border px-2 py-1 text-[10px] font-bold ${
+                              isBlacklisted
+                                ? 'border-red-700 bg-red-700 text-white'
+                                : 'border-red-200 bg-white text-red-800 hover:border-red-400'
+                            }`}
+                          >
+                            {isBlacklisted ? 'Flagged' : 'Red-Flag'}
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
             )}
           </div>
 
@@ -374,10 +505,23 @@ export function GlobalTeamDirectory({
             )}
           </div>
 
-          <div className="flex items-center gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-3 text-xs">
             <span className="font-mono text-slate-600 tabular-nums">
-              {filteredTeams.length.toLocaleString()} matching teams
+              {isPrefixActive
+                ? `${prefixMatches.length.toLocaleString()} teams starting with "${searchQuery.trim()}"`
+                : `${filteredTeams.length.toLocaleString()} matching teams`}
             </span>
+            {isPrefixActive && broadMatches.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowBroadMatches((prev) => !prev)}
+                className="font-semibold text-blue-700 underline decoration-blue-300 underline-offset-2 hover:text-blue-950"
+              >
+                {showBroadMatches
+                  ? 'Prefix Matches Only'
+                  : `+ Include ${broadMatches.length} Other Matches`}
+              </button>
+            )}
             {hasActiveFilters && (
               <button
                 type="button"
@@ -398,7 +542,7 @@ export function GlobalTeamDirectory({
             No teams matched your current search or filters
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            Try clearing your filters or add a custom club directly in My Favorites above.
+            Try clearing your filters or add a custom club directly above.
           </p>
         </div>
       ) : (
@@ -413,15 +557,15 @@ export function GlobalTeamDirectory({
               return (
                 <div
                   key={team.id}
-                  className={`flex items-center justify-between gap-3 rounded-xl border p-3 transition-colors ${
+                  className={`flex items-center justify-between gap-2.5 rounded-xl border p-3 transition-colors ${
                     isFav
                       ? 'border-green-400 bg-green-50/70'
                       : isBlacklisted
-                        ? 'border-red-200 bg-red-50/40'
+                        ? 'border-red-300 bg-red-50/60'
                         : 'border-blue-100 bg-slate-50/60 hover:border-blue-300 hover:bg-white'
                   }`}
                 >
-                  <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex min-w-0 items-center gap-2.5">
                     <TeamCrest name={team.name} crestUrl={team.crestUrl} />
 
                     <div className="min-w-0">
@@ -458,39 +602,61 @@ export function GlobalTeamDirectory({
                     </div>
                   </div>
 
-                  {isBlacklisted ? (
-                    <span
-                      title="Blocked by your Red-Flag Blacklist"
-                      className="inline-flex items-center gap-1 rounded-lg border border-red-300 bg-red-100 px-2.5 py-1.5 text-[11px] font-bold text-red-900 shrink-0"
-                    >
-                      <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Blocked</span>
-                    </span>
-                  ) : (
+                  {/* Dual Choice Actions: Favorite OR Red-Flag */}
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
                       onClick={() => onToggleFavoriteTeam(team.name)}
                       aria-pressed={isFav}
+                      title={
+                        isFav
+                          ? `Remove ${team.name} from My Favorites`
+                          : `Save ${team.name} to My Favorites`
+                      }
                       aria-label={
                         isFav
                           ? `Remove ${team.name} from My Favorites`
                           : `Add ${team.name} to My Favorites`
                       }
-                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
                         isFav
                           ? 'border-green-700 bg-green-700 text-white hover:bg-green-600'
-                          : 'border-blue-200 bg-white text-slate-800 hover:border-green-500 hover:bg-green-50 hover:text-green-900'
+                          : 'border-blue-200 bg-white text-slate-700 hover:border-green-500 hover:bg-green-50 hover:text-green-900'
                       }`}
                     >
                       <Heart
-                        className={`h-3.5 w-3.5 ${
+                        className={`h-3 w-3 ${
                           isFav ? 'fill-white text-white' : 'text-slate-500'
                         }`}
                         aria-hidden="true"
                       />
-                      <span>{isFav ? 'Saved' : 'Favorite'}</span>
+                      <span>{isFav ? 'Fav' : 'Favorite'}</span>
                     </button>
-                  )}
+
+                    <button
+                      type="button"
+                      onClick={() => onToggleRedFlagTeam(team.name)}
+                      aria-pressed={isBlacklisted}
+                      title={
+                        isBlacklisted
+                          ? `Remove ${team.name} from Red-Flag Blacklist`
+                          : `Red-Flag ${team.name} (Risk Alert)`
+                      }
+                      aria-label={
+                        isBlacklisted
+                          ? `Remove ${team.name} from Red-Flag Blacklist`
+                          : `Red-Flag ${team.name}`
+                      }
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                        isBlacklisted
+                          ? 'border-red-700 bg-red-700 text-white hover:bg-red-600'
+                          : 'border-red-200 bg-white text-red-800 hover:border-red-400 hover:bg-red-50'
+                      }`}
+                    >
+                      <ShieldBan className="h-3 w-3" aria-hidden="true" />
+                      <span>{isBlacklisted ? 'Flagged' : 'Red-Flag'}</span>
+                    </button>
+                  </div>
                 </div>
               );
             })}

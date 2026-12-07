@@ -14,7 +14,11 @@ import {
   testAiProviderConnection,
   TestConnectionInput,
 } from './lib/sharkGenerator.ts';
-import { getGlobalTeamCatalog } from './lib/teamCatalog.ts';
+import {
+  fetchLiveOddsAndTrends,
+  fetchRedFlagFixturesToday,
+  getGlobalTeamCatalog,
+} from './lib/teamCatalog.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -96,6 +100,80 @@ async function startServer() {
     }
   });
 
+  app.post('/api/teams/red-flag-fixtures', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as {
+        teams?: Array<string | { teamName?: string; note?: string }>;
+        targetDate?: string;
+      };
+      const teamNames: string[] = [];
+      const notesMap: Record<string, string> = {};
+      for (const item of body.teams ?? []) {
+        if (typeof item === 'string' && item.trim()) {
+          teamNames.push(item.trim());
+        } else if (item && typeof item === 'object' && item.teamName) {
+          const name = String(item.teamName).trim();
+          if (name) {
+            teamNames.push(name);
+            if (item.note) {
+              notesMap[name.toLowerCase()] = String(item.note).trim();
+            }
+          }
+        }
+      }
+      const fixtures = await fetchRedFlagFixturesToday({
+        teamNames,
+        notesMap,
+        targetDateEAT:
+          typeof body.targetDate === 'string' ? body.targetDate : undefined,
+      });
+      res.json({ fixtures });
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to check Red-Flag fixtures.';
+      res.status(502).json({ error: msg, fixtures: [] });
+    }
+  });
+
+  app.get('/api/teams/red-flag-fixtures', async (req, res) => {
+    try {
+      const teamsParam = String(req.query.teams ?? '');
+      const teamNames = teamsParam
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const targetDateEAT =
+        typeof req.query.date === 'string' ? req.query.date : undefined;
+      const fixtures = await fetchRedFlagFixturesToday({
+        teamNames,
+        targetDateEAT,
+      });
+      res.json({ fixtures });
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to check Red-Flag fixtures.';
+      res.status(502).json({ error: msg, fixtures: [] });
+    }
+  });
+
+  app.get('/api/odds/live', async (req, res) => {
+    try {
+      const rawDate = typeof req.query.date === 'string' ? req.query.date.trim() : '';
+      const validDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : undefined;
+      const matches = await fetchLiveOddsAndTrends(validDate);
+      res.json({
+        dateEAT: validDate || matches[0]?.dateEAT || null,
+        count: matches.length,
+        syncedAt: new Date().toISOString(),
+        matches,
+      });
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to fetch live odds & trends.';
+      res.status(502).json({ error: msg, matches: [], count: 0 });
+    }
+  });
+
   app.post('/api/ai/test', async (req, res) => {
     try {
       const result = await testAiProviderConnection(
@@ -167,7 +245,7 @@ async function startServer() {
   }
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`Shark Syndicator server listening on http://0.0.0.0:${PORT}`);
+    console.log(`Shark's Daily Slips server listening on http://0.0.0.0:${PORT}`);
   });
 }
 

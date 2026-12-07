@@ -6,8 +6,12 @@ export interface SlipLeg {
   id: string;
   date: string; // YYYY-MM-DD (EAT)
   kickoffEAT: string; // e.g. "17:00 EAT"
+  competition?: string; // e.g. "Football. England. Premier League"
   match: string; // Team A vs Team B (no league names)
-  primarySelection: string; // Market selection only (no individual leg odds)
+  primarySelection: string; // Market selection only
+  legOdds?: number; // Individual leg decimal odds when available
+  trendSummary?: string; // Concise team form, goals & H2H trend line
+  oddsSource?: string; // e.g. "Sofascore / Flashscore"
   saferAlternative: string;
   rationale: string; // 2-sentence forensic Shark Rationale
 }
@@ -73,6 +77,38 @@ export interface AiConnectionTestResult {
   error?: string;
 }
 
+export interface RedFlagFixtureAlert {
+  teamName: string;
+  match: string;
+  kickoffEAT: string;
+  competition: string;
+  dateEAT: string;
+  caveat: string;
+}
+
+export interface ReferenceWebsite {
+  id: string;
+  label: string;
+  url: string;
+  enabled: boolean;
+  note?: string;
+}
+
+export interface SlipRunBatch {
+  runNumber: 1 | 2;
+  runLabel: string;
+  generatedAtEAT: string;
+  lockedAtEAT?: string;
+  isLocked: boolean;
+  providerUsed?: string;
+  searchModeUsed?: SearchMode;
+  promptModeUsed?: 'custom-exclusive' | 'custom-blended' | 'default';
+  latencyMs?: number;
+  briefing?: SharkBriefing;
+  slips: SharkSlip[];
+  sources?: GroundingSource[];
+}
+
 export interface DailySharkCard {
   dateEAT: string; // YYYY-MM-DD
   generatedAtEAT: string;
@@ -84,7 +120,11 @@ export interface DailySharkCard {
   customTeamsInput: string;
   briefing: SharkBriefing;
   slips: SharkSlip[];
+  runs?: SlipRunBatch[];
   sources: GroundingSource[];
+  redFlagFixtures?: RedFlagFixtureAlert[];
+  isFirstPredictionLocked?: boolean;
+  lockedFirstPredictionAtEAT?: string;
 }
 
 export interface RedFlagEntry {
@@ -96,8 +136,10 @@ export interface RedFlagEntry {
 
 export interface SchedulerSettings {
   autoRunEnabled: boolean;
+  autoRunTimeEAT?: string; // "HH:MM" 24-hour EAT, e.g. "08:00"
   autoDeepSearch?: boolean;
   autoStartOnLaunch?: boolean;
+  lockFirstPredictionOfDay?: boolean;
   lastAutoRunDateEAT: string | null;
   lastAutoAttemptDateEAT?: string | null;
 }
@@ -227,16 +269,40 @@ export function formatTimeEAT(now: Date = new Date()): string {
   return `${formatter.format(now)} EAT`;
 }
 
+export function parseScheduledTimeEAT(timeStr: string = '08:00'): {
+  hour: number;
+  minute: number;
+  normalized: string;
+} {
+  const match = /^(\d{1,2}):(\d{2})$/.exec((timeStr || '').trim());
+  if (!match) {
+    return { hour: 8, minute: 0, normalized: '08:00' };
+  }
+  const hour = Math.min(23, Math.max(0, Number(match[1])));
+  const minute = Math.min(59, Math.max(0, Number(match[2])));
+  return {
+    hour,
+    minute,
+    normalized: `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`,
+  };
+}
+
 /**
- * Returns numeric EAT clock parts for exact 08:00 AM EAT scheduling & countdown math.
+ * Returns numeric EAT clock parts for configurable EAT scheduling & countdown math.
  */
-export function getEatClockParts(now: Date = new Date()): {
+export function getEatClockParts(
+  now: Date = new Date(),
+  scheduledTimeEAT: string = '08:00'
+): {
   dateEAT: string;
   hours: number;
   minutes: number;
   seconds: number;
   secondsSinceMidnightEAT: number;
+  scheduledTimeEAT: string;
+  isAfterScheduledEAT: boolean;
   isAfter0800EAT: boolean;
+  secondsUntilNextScheduledEAT: number;
   secondsUntilNext0800EAT: number;
   countdownFormatted: string;
 } {
@@ -257,16 +323,17 @@ export function getEatClockParts(now: Date = new Date()): {
   const seconds = getNum('second');
 
   const secondsSinceMidnightEAT = hours * 3600 + minutes * 60 + seconds;
-  const eightAmSeconds = 8 * 3600;
-  const isAfter0800EAT = secondsSinceMidnightEAT >= eightAmSeconds;
+  const parsedSchedule = parseScheduledTimeEAT(scheduledTimeEAT);
+  const targetSeconds = parsedSchedule.hour * 3600 + parsedSchedule.minute * 60;
+  const isAfterScheduledEAT = secondsSinceMidnightEAT >= targetSeconds;
 
-  const secondsUntilNext0800EAT = isAfter0800EAT
-    ? 24 * 3600 - secondsSinceMidnightEAT + eightAmSeconds
-    : eightAmSeconds - secondsSinceMidnightEAT;
+  const secondsUntilNextScheduledEAT = isAfterScheduledEAT
+    ? 24 * 3600 - secondsSinceMidnightEAT + targetSeconds
+    : targetSeconds - secondsSinceMidnightEAT;
 
-  const h = Math.floor(secondsUntilNext0800EAT / 3600);
-  const m = Math.floor((secondsUntilNext0800EAT % 3600) / 60);
-  const s = secondsUntilNext0800EAT % 60;
+  const h = Math.floor(secondsUntilNextScheduledEAT / 3600);
+  const m = Math.floor((secondsUntilNextScheduledEAT % 3600) / 60);
+  const s = secondsUntilNextScheduledEAT % 60;
 
   const countdownFormatted = `${String(h).padStart(2, '0')}h ${String(m).padStart(
     2,
@@ -279,8 +346,11 @@ export function getEatClockParts(now: Date = new Date()): {
     minutes,
     seconds,
     secondsSinceMidnightEAT,
-    isAfter0800EAT,
-    secondsUntilNext0800EAT,
+    scheduledTimeEAT: parsedSchedule.normalized,
+    isAfterScheduledEAT,
+    isAfter0800EAT: isAfterScheduledEAT,
+    secondsUntilNextScheduledEAT,
+    secondsUntilNext0800EAT: secondsUntilNextScheduledEAT,
     countdownFormatted,
   };
 }
@@ -356,6 +426,33 @@ export function sanitizeCustomMatchesAgainstBlacklist(
   };
 }
 
+export function getCardRuns(card: DailySharkCard | undefined): SlipRunBatch[] {
+  if (!card) return [];
+  if (Array.isArray(card.runs) && card.runs.length > 0) {
+    return [...card.runs].sort((a, b) => a.runNumber - b.runNumber);
+  }
+  const hasContent =
+    Array.isArray(card.slips) &&
+    card.slips.some((s) => s.legs.length > 0 || s.stakeKES > 0 || s.status !== 'PENDING');
+  if (!hasContent) return [];
+  return [
+    {
+      runNumber: 1,
+      runLabel: 'Run 1 · Initial 5 Slips',
+      generatedAtEAT: card.generatedAtEAT,
+      lockedAtEAT: card.lockedFirstPredictionAtEAT || card.generatedAtEAT,
+      isLocked: card.isFirstPredictionLocked ?? true,
+      providerUsed: card.providerUsed,
+      searchModeUsed: card.searchModeUsed,
+      promptModeUsed: card.promptModeUsed,
+      latencyMs: card.latencyMs,
+      briefing: card.briefing,
+      slips: card.slips,
+      sources: card.sources,
+    },
+  ];
+}
+
 export interface DayBankrollSummary {
   dateEAT: string;
   dailyDepositKES: number;
@@ -369,6 +466,7 @@ export interface DayBankrollSummary {
   winCount: number;
   lossCount: number;
   pendingCount: number;
+  runCount: number;
 }
 
 export function calculateDaySummary(card: DailySharkCard | undefined): DayBankrollSummary {
@@ -386,8 +484,13 @@ export function calculateDaySummary(card: DailySharkCard | undefined): DayBankro
       winCount: 0,
       lossCount: 0,
       pendingCount: 0,
+      runCount: 0,
     };
   }
+
+  const runs = getCardRuns(card);
+  const allSlips =
+    runs.length > 0 ? runs.flatMap((r) => r.slips) : card.slips;
 
   let totalStakedKES = 0;
   let activeStakedKES = 0;
@@ -398,7 +501,7 @@ export function calculateDaySummary(card: DailySharkCard | undefined): DayBankro
   let lossCount = 0;
   let pendingCount = 0;
 
-  for (const slip of card.slips) {
+  for (const slip of allSlips) {
     const stake = Number(slip.stakeKES) || 0;
     const odds = Number(slip.totalSlipOdds) || 0;
     const payout = stake * odds;
@@ -420,11 +523,15 @@ export function calculateDaySummary(card: DailySharkCard | undefined): DayBankro
   }
 
   const netProfitLossKES = Math.round(realizedPayoutKES - settledStakedKES);
+  const effectiveDepositBaseline = Math.max(
+    card.dailyDepositKES,
+    runs.length > 1 ? runs.length * DAILY_DEPOSIT_BASELINE_KES : card.dailyDepositKES
+  );
   const withdrawTonightKES =
-    netProfitLossKES > 0 && realizedPayoutKES > card.dailyDepositKES
-      ? Math.round(realizedPayoutKES - card.dailyDepositKES)
+    netProfitLossKES > 0 && realizedPayoutKES > effectiveDepositBaseline
+      ? Math.round(realizedPayoutKES - effectiveDepositBaseline)
       : netProfitLossKES > 0 && pendingCount === 0
-        ? Math.round(Math.max(0, realizedPayoutKES - card.dailyDepositKES))
+        ? Math.round(Math.max(0, realizedPayoutKES - effectiveDepositBaseline))
         : 0;
 
   return {
@@ -440,5 +547,6 @@ export function calculateDaySummary(card: DailySharkCard | undefined): DayBankro
     winCount,
     lossCount,
     pendingCount,
+    runCount: runs.length,
   };
 }

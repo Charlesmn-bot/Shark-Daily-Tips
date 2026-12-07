@@ -1,4 +1,4 @@
-import { DailySharkCard } from '../types/shark';
+import { DailySharkCard, getCardRuns } from '../types/shark';
 
 function escapeCsvCell(value: string | number): string {
   const str = String(value ?? '');
@@ -11,12 +11,14 @@ function escapeCsvCell(value: string | number): string {
 export function exportCardToCsv(card: DailySharkCard): void {
   const headers = [
     'Date',
+    'Run',
     'Slip #',
     'Tier',
     'Stake (KES)',
     'Kick-Off (EAT)',
     'Match',
     'Primary Market Selection',
+    'Leg Odds',
     'Best Safer Alternative',
     'Total Slip Odds',
     'Confidence Rating',
@@ -25,52 +27,60 @@ export function exportCardToCsv(card: DailySharkCard): void {
   ];
 
   const rows: string[] = [headers.map(escapeCsvCell).join(',')];
+  const runs = getCardRuns(card);
+  const batches =
+    runs.length > 0
+      ? runs.map((r) => ({ runLabel: `Run ${r.runNumber}`, slips: r.slips }))
+      : [{ runLabel: 'Run 1', slips: card.slips }];
 
-  for (const slip of card.slips) {
-    const payoutPotential = Math.round(slip.stakeKES * slip.totalSlipOdds);
-    void payoutPotential;
+  for (const batch of batches) {
+    for (const slip of batch.slips) {
+      if (slip.legs.length === 0) {
+        rows.push(
+          [
+            card.dateEAT,
+            batch.runLabel,
+            `Slip ${slip.slipNumber}`,
+            slip.tierName,
+            slip.stakeKES,
+            '—',
+            '—',
+            '—',
+            '—',
+            '—',
+            slip.totalSlipOdds.toFixed(2),
+            slip.confidenceRating,
+            slip.status,
+            'No legs recorded',
+          ]
+            .map(escapeCsvCell)
+            .join(',')
+        );
+        continue;
+      }
 
-    if (slip.legs.length === 0) {
-      rows.push(
-        [
-          card.dateEAT,
-          `Slip ${slip.slipNumber}`,
-          slip.tierName,
-          slip.stakeKES,
-          '—',
-          '—',
-          '—',
-          '—',
-          slip.totalSlipOdds.toFixed(2),
-          slip.confidenceRating,
-          slip.status,
-          'No legs recorded',
-        ]
-          .map(escapeCsvCell)
-          .join(',')
-      );
-      continue;
-    }
-
-    for (const leg of slip.legs) {
-      rows.push(
-        [
-          leg.date || card.dateEAT,
-          `Slip ${slip.slipNumber}`,
-          slip.tierName,
-          slip.stakeKES,
-          leg.kickoffEAT,
-          leg.match,
-          leg.primarySelection,
-          leg.saferAlternative,
-          slip.totalSlipOdds.toFixed(2),
-          slip.confidenceRating,
-          slip.status,
-          leg.rationale,
-        ]
-          .map(escapeCsvCell)
-          .join(',')
-      );
+      for (const leg of slip.legs) {
+        rows.push(
+          [
+            leg.date || card.dateEAT,
+            batch.runLabel,
+            `Slip ${slip.slipNumber}`,
+            slip.tierName,
+            slip.stakeKES,
+            leg.kickoffEAT,
+            leg.match,
+            leg.primarySelection,
+            typeof leg.legOdds === 'number' ? leg.legOdds.toFixed(2) : '—',
+            leg.saferAlternative,
+            slip.totalSlipOdds.toFixed(2),
+            slip.confidenceRating,
+            slip.status,
+            leg.rationale,
+          ]
+            .map(escapeCsvCell)
+            .join(',')
+        );
+      }
     }
   }
 

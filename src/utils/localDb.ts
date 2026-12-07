@@ -2,6 +2,7 @@ import {
   AiConfigSettings,
   DailySharkCard,
   RedFlagEntry,
+  ReferenceWebsite,
   SchedulerSettings,
   TeamCatalogPayload,
 } from '../types/shark';
@@ -19,6 +20,7 @@ export interface LocalBackupBundle {
   favoriteTeams: string[];
   favoriteMarkets?: Record<string, string>;
   redFlagBlacklist: RedFlagEntry[];
+  referenceWebsites?: ReferenceWebsite[];
   customMatchesToday: string;
   schedulerSettings: SchedulerSettings;
   aiConfig?: AiConfigSettings;
@@ -186,5 +188,31 @@ export function mergeLedgerMaps(
   localStorageMap: Record<string, DailySharkCard>,
   indexedDbMap: Record<string, DailySharkCard>
 ): Record<string, DailySharkCard> {
-  return { ...indexedDbMap, ...localStorageMap };
+  const merged: Record<string, DailySharkCard> = { ...indexedDbMap };
+  for (const [dateKey, localCard] of Object.entries(localStorageMap)) {
+    const idbCard = merged[dateKey];
+    if (!idbCard) {
+      merged[dateKey] = localCard;
+      continue;
+    }
+    const localRuns = localCard.runs ?? [];
+    const idbRuns = idbCard.runs ?? [];
+    if (idbRuns.length > localRuns.length) {
+      const combinedRuns = [...idbRuns];
+      for (const lr of localRuns) {
+        const idx = combinedRuns.findIndex((r) => r.runNumber === lr.runNumber);
+        if (idx >= 0) combinedRuns[idx] = lr;
+        else combinedRuns.push(lr);
+      }
+      combinedRuns.sort((a, b) => a.runNumber - b.runNumber);
+      merged[dateKey] = {
+        ...idbCard,
+        ...localCard,
+        runs: combinedRuns,
+      };
+    } else {
+      merged[dateKey] = localCard;
+    }
+  }
+  return merged;
 }

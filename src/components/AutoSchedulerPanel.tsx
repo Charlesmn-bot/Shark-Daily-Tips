@@ -4,6 +4,7 @@ import {
   BellRing,
   Clock,
   Loader2,
+  Play,
   Search,
   Volume2,
   WifiOff,
@@ -16,6 +17,7 @@ import {
   formatDisplayDateEAT,
   formatTimeEAT,
   getEatClockParts,
+  parseScheduledTimeEAT,
 } from '../types/shark';
 import { BrowserNotificationPermission } from '../utils/notifications';
 
@@ -26,6 +28,7 @@ interface AutoSchedulerPanelProps {
   onChangeProvider: (provider: AiProvider) => void;
   providerAvailability: AiProviderAvailability;
   autoRunEnabled: boolean;
+  autoRunTimeEAT?: string;
   onToggleAutoRun: () => void;
   autoDeepSearch: boolean;
   onToggleAutoDeepSearch: () => void;
@@ -33,6 +36,8 @@ interface AutoSchedulerPanelProps {
   onToggleAutoStartOnLaunch: () => void;
   aiConfig: AiConfigSettings;
   onOpenITPanel: () => void;
+  onOpenAutoRunTimeTab: () => void;
+  onTestAutoRunNow: () => void;
   notificationPermission: BrowserNotificationPermission;
   onEnableNotifications: () => void;
   onTestChime: () => void;
@@ -54,6 +59,7 @@ export function AutoSchedulerPanel({
   onChangeProvider,
   providerAvailability,
   autoRunEnabled,
+  autoRunTimeEAT = '08:00',
   onToggleAutoRun,
   autoDeepSearch,
   onToggleAutoDeepSearch,
@@ -61,6 +67,8 @@ export function AutoSchedulerPanel({
   onToggleAutoStartOnLaunch,
   aiConfig,
   onOpenITPanel,
+  onOpenAutoRunTimeTab,
+  onTestAutoRunNow,
   notificationPermission,
   onEnableNotifications,
   onTestChime,
@@ -81,7 +89,8 @@ export function AutoSchedulerPanel({
     return () => window.clearInterval(id);
   }, []);
 
-  const clock = getEatClockParts(now);
+  const scheduledTime = parseScheduledTimeEAT(autoRunTimeEAT).normalized;
+  const clock = getEatClockParts(now, scheduledTime);
 
   const notifButtonLabel =
     notificationPermission === 'granted'
@@ -95,7 +104,7 @@ export function AutoSchedulerPanel({
   return (
     <section
       id="scheduler"
-      aria-label="Daily 08:00 AM EAT Auto-Scheduler"
+      aria-label={`Daily ${scheduledTime} EAT Auto-Scheduler`}
       className="mt-6 space-y-3"
     >
       {!isOnline && (
@@ -137,7 +146,7 @@ export function AutoSchedulerPanel({
 
       <div className="rounded-xl border border-blue-200 bg-white p-5 text-slate-900 shadow-md">
         <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-          {/* Left: Live EAT Clock & 08:00 AM EAT Countdown */}
+          {/* Left: Live EAT Clock & Custom Scheduled EAT Countdown */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-8">
             <div>
               <p className="text-xs font-semibold text-slate-500">
@@ -155,18 +164,18 @@ export function AutoSchedulerPanel({
                 </span>
               </div>
               <p className="mt-1 text-xs text-slate-600">
-                {clock.isAfter0800EAT
+                {clock.isAfterScheduledEAT
                   ? hasTodaySlips
                     ? `Today's 5 slips are ready (${clock.dateEAT})`
-                    : `Past 08:00 AM EAT · Today's slate awaiting generation`
-                  : `Pre-08:00 AM EAT window · Scheduled scan pending`}
+                    : `Past ${scheduledTime} EAT · Today's slate awaiting generation`
+                  : `Pre-${scheduledTime} EAT window · Scheduled scan pending`}
               </p>
             </div>
 
             <div className="sm:border-l sm:border-blue-100 sm:pl-8">
               <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-500">
                 <Clock className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
-                <span>Countdown to Next 08:00 AM EAT</span>
+                <span>Countdown to Next {scheduledTime} EAT</span>
               </p>
               <p className="mt-1 font-mono text-2xl font-bold tracking-tight text-blue-900 tabular-nums">
                 {clock.countdownFormatted}
@@ -174,7 +183,7 @@ export function AutoSchedulerPanel({
               <p className="mt-1 text-xs text-slate-600">
                 {lastAutoRunDateEAT === clock.dateEAT
                   ? `Auto-run completed for ${clock.dateEAT}`
-                  : 'Triggers automatically at 08:00:00 EAT'}
+                  : `Triggers automatically at ${scheduledTime}:00 EAT`}
               </p>
             </div>
           </div>
@@ -204,7 +213,7 @@ export function AutoSchedulerPanel({
                   }`}
                 />
               </span>
-              <span>Auto-Run 08:00 EAT</span>
+              <span>Auto-Run {scheduledTime} EAT</span>
             </button>
 
             {/* Auto-Start on App Launch Toggle */}
@@ -257,6 +266,16 @@ export function AutoSchedulerPanel({
                 />
               </span>
               <span>Deep Search on Auto-Start</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onTestAutoRunNow}
+              disabled={isGenerating}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-green-700 bg-white px-3 py-2 text-xs font-semibold text-green-800 transition-colors hover:bg-green-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              <Play className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Test Auto-Run</span>
             </button>
 
             {/* Enable Notifications Button */}
@@ -341,9 +360,16 @@ export function AutoSchedulerPanel({
         {/* Auto-Start Deep Search + AI Prompt Binding Summary */}
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-blue-100 pt-3 text-xs">
           <div className="text-slate-700">
-            <span className="font-semibold text-slate-900">Auto-Start Search Mode: </span>
+            <span className="font-semibold text-slate-900">Scheduled Time: </span>
+            <span className="font-mono font-bold text-blue-900">{scheduledTime} EAT</span>
+            {' · '}
+            <span className="font-semibold text-slate-900">Auto-Start Search: </span>
             <span className="font-semibold text-blue-800">
-              {autoDeepSearch ? 'Deep Google Search' : aiConfig.searchMode === 'deep' ? 'Deep Google Search' : 'Fast Search'}
+              {autoDeepSearch
+                ? 'Deep Google Search'
+                : aiConfig.searchMode === 'deep'
+                  ? 'Deep Google Search'
+                  : 'Fast Search'}
             </span>
             {' · '}
             <span className="font-semibold text-slate-900">AI Instruction Prompt: </span>
@@ -358,13 +384,22 @@ export function AutoSchedulerPanel({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={onOpenITPanel}
-            className="font-semibold text-blue-800 underline decoration-blue-400 underline-offset-2 hover:text-blue-950"
-          >
-            Edit AI Instruction Prompt
-          </button>
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={onOpenAutoRunTimeTab}
+              className="font-semibold text-green-800 underline decoration-green-400 underline-offset-2 hover:text-green-950"
+            >
+              Change Auto-Run Time
+            </button>
+            <button
+              type="button"
+              onClick={onOpenITPanel}
+              className="font-semibold text-blue-800 underline decoration-blue-400 underline-offset-2 hover:text-blue-950"
+            >
+              Edit AI Instruction Prompt
+            </button>
+          </div>
         </div>
 
         {errorMessage && (

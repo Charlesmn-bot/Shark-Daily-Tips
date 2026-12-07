@@ -15,8 +15,8 @@ export default defineConfig(() => {
         includeAssets: ['apple-touch-icon.png', 'icon.svg'],
         manifest: {
           id: '/',
-          name: 'Shark Syndicator Bankroll Terminal',
-          short_name: 'SharkDesk',
+          name: "Shark's Daily Slips",
+          short_name: "Shark's Slips",
           description:
             'Offline-first EAT (UTC+3) football syndication portfolio and 10,000 KES daily bankroll dashboard.',
           theme_color: '#0B163B',

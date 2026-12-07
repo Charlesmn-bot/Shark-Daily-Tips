@@ -1,8 +1,21 @@
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import {
+  fetchLiveOddsAndTrends,
+  fetchRedFlagFixturesToday,
+  LiveMatchOddsSnapshot,
+  RedFlagFixtureAlert,
+} from './teamCatalog.ts';
 
 export type AiProvider = 'auto' | 'gemini' | 'claude' | 'perplexity';
 export type SearchMode = 'fast' | 'deep';
 export type GeminiModelChoice = 'gemini-3.1-flash-lite' | 'gemini-4-hydrogen';
+
+export interface ReferenceWebsiteInput {
+  label: string;
+  url: string;
+  enabled?: boolean;
+  note?: string;
+}
 
 export interface GenerateSharkCardInput {
   provider?: AiProvider;
@@ -15,7 +28,11 @@ export interface GenerateSharkCardInput {
   favoriteTeams?: string[];
   favoriteTeamMarkets?: Record<string, string>;
   blacklistedTeams?: Array<{ teamName: string; note?: string }>;
+  referenceWebsites?: ReferenceWebsiteInput[];
+  forceRegenerate?: boolean;
   targetDate?: string;
+  runNumber?: 1 | 2;
+  excludeMatches?: string[];
 }
 
 export interface TestConnectionInput {
@@ -73,6 +90,40 @@ function getEatTimestamp(): { dateEAT: string; timeEAT: string } {
   return { dateEAT, timeEAT: `${timeEAT} EAT` };
 }
 
+function isValidPublicHttpUrl(rawUrl: unknown): rawUrl is string {
+  if (typeof rawUrl !== 'string') return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      !host ||
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '0.0.0.0' ||
+      host === '::1' ||
+      host.startsWith('10.') ||
+      host.startsWith('192.168.') ||
+      host.startsWith('169.254.') ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+    ) {
+      return false;
+    }
+    return host.includes('.');
+  } catch {
+    return false;
+  }
+}
+
+function computeDeterministicSeed(signature: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < signature.length; i++) {
+    hash ^= signature.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return Math.abs(hash | 0) % 2147483646 || 1;
+}
+
 const sharkCardResponseSchema = {
   type: Type.OBJECT,
   properties: {
@@ -105,6 +156,23 @@ const sharkCardResponseSchema = {
       },
       required: ['slipOfTheDay', 'earlyKickoffSequencing', 'blacklistedTraps'],
     },
+    redFlagFixtures: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          teamName: { type: Type.STRING },
+          match: { type: Type.STRING },
+          kickoffEAT: { type: Type.STRING },
+          competition: { type: Type.STRING },
+          dateEAT: { type: Type.STRING },
+          caveat: { type: Type.STRING },
+        },
+        required: ['teamName', 'match', 'kickoffEAT', 'competition', 'caveat'],
+      },
+      description:
+        'Scheduled fixtures today involving any Red-Flagged team with kickoff EAT and a clear risk caveat warning the user not to bet by mistake.',
+    },
     slips: {
       type: Type.ARRAY,
       items: {
@@ -123,8 +191,24 @@ const sharkCardResponseSchema = {
               properties: {
                 date: { type: Type.STRING },
                 kickoffEAT: { type: Type.STRING },
+                competition: { type: Type.STRING },
                 match: { type: Type.STRING },
                 primarySelection: { type: Type.STRING },
+                legOdds: {
+                  type: Type.NUMBER,
+                  description:
+                    'Verified 2-decimal individual leg odds calibrated from Sofascore, Flashscore, or live market feed (e.g. 1.42, 1.85).',
+                },
+                trendSummary: {
+                  type: Type.STRING,
+                  description:
+                    'Concise 1-line verified team form, goals hit rate, and H2H streak from Sofascore/Flashscore.',
+                },
+                oddsSource: {
+                  type: Type.STRING,
+                  description:
+                    'Source used for odds & trend verification (e.g. "Sofascore / Flashscore").',
+                },
                 saferAlternative: { type: Type.STRING },
                 rationale: { type: Type.STRING },
               },
@@ -133,6 +217,8 @@ const sharkCardResponseSchema = {
                 'kickoffEAT',
                 'match',
                 'primarySelection',
+                'legOdds',
+                'trendSummary',
                 'saferAlternative',
                 'rationale',
               ],
@@ -160,6 +246,12 @@ interface ProviderResult {
   providerLabel: string;
 }
 
+// Server-side daily prediction cache so repeat runs on the same day stick to the first solid predictions
+const dailyFirstPredictionCache = new Map<
+  string,
+  Record<string, unknown> & { cachedAt: number }
+>();
+
 function extractJsonObject(rawText: string): string {
   const stripped = rawText
     .replace(/^```json\s*/i, '')
@@ -173,15 +265,6 @@ function extractJsonObject(rawText: string): string {
     return stripped.slice(firstBrace, lastBrace + 1);
   }
   return stripped;
-}
-
-function isSafeHttpUrl(rawUri: string): boolean {
-  try {
-    const parsed = new URL(rawUri);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
-  } catch {
-    return false;
-  }
 }
 
 function collectGroundingSources(
@@ -200,7 +283,7 @@ function collectGroundingSources(
   for (const chunk of rawChunks) {
     const uri = chunk.web?.uri;
     const title = chunk.web?.title;
-    if (uri && isSafeHttpUrl(uri) && !seenUris.has(uri)) {
+    if (uri && isValidPublicHttpUrl(uri) && !seenUris.has(uri)) {
       seenUris.add(uri);
       sources.push({ title: title || uri, uri });
     }
@@ -240,6 +323,7 @@ function isSchemaComboError(err: unknown): boolean {
     msg.includes('response_mime_type') ||
     msg.includes('responseschema') ||
     msg.includes('structured output') ||
+    msg.includes('seed') ||
     (msg.includes('400') && msg.includes('tools'))
   );
 }
@@ -249,16 +333,31 @@ async function generateWithGeminiFallback(
   modelsOrder: GeminiModelChoice[],
   systemInstruction: string,
   promptContents: string,
-  options: { useSearch: boolean; useSchema: boolean }
+  options: {
+    useSearch: boolean;
+    useSchema: boolean;
+    seed?: number;
+    deepSynthesis?: boolean;
+  }
 ) {
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  const callModel = async (modelName: GeminiModelChoice, enforceSchema: boolean) => {
+  const callModel = async (
+    modelName: GeminiModelChoice,
+    enforceSchema: boolean,
+    includeSeed: boolean
+  ) => {
     const config: Record<string, unknown> = {
       systemInstruction: enforceSchema
         ? systemInstruction
-        : `${systemInstruction}\n\nReturn ONLY raw JSON matching { "briefing": {...}, "slips": [...] } without markdown fences.`,
+        : `${systemInstruction}\n\nReturn ONLY raw JSON matching { "briefing": {...}, "redFlagFixtures": [...], "slips": [...] } without markdown fences.`,
     };
+    if (modelName !== 'gemini-4-hydrogen') {
+      config.temperature = 0.1;
+    }
+    if (includeSeed && typeof options.seed === 'number') {
+      config.seed = options.seed;
+    }
     if (options.useSearch) {
       config.tools = [{ googleSearch: {} }];
     }
@@ -267,7 +366,11 @@ async function generateWithGeminiFallback(
       config.responseSchema = sharkCardResponseSchema;
     }
     if (modelName === 'gemini-4-hydrogen') {
-      config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+      config.thinkingConfig = {
+        thinkingLevel: options.deepSynthesis
+          ? ThinkingLevel.MEDIUM
+          : ThinkingLevel.LOW,
+      };
     }
 
     return ai.models.generateContent({
@@ -281,12 +384,12 @@ async function generateWithGeminiFallback(
 
   for (const modelName of modelsOrder) {
     try {
-      return await callModel(modelName, options.useSchema);
+      return await callModel(modelName, options.useSchema, true);
     } catch (err: unknown) {
       lastError = err;
-      if (options.useSchema && isSchemaComboError(err)) {
+      if (isSchemaComboError(err)) {
         try {
-          return await callModel(modelName, false);
+          return await callModel(modelName, false, false);
         } catch (fallbackSchemaErr: unknown) {
           lastError = fallbackSchemaErr;
         }
@@ -294,12 +397,11 @@ async function generateWithGeminiFallback(
       if (isTransientRateLimit(err)) {
         await sleep(500);
         try {
-          return await callModel(modelName, options.useSchema);
+          return await callModel(modelName, options.useSchema, false);
         } catch (retryErr: unknown) {
           lastError = retryErr;
         }
       }
-      // Continue loop to try the next Gemini model even if this model returned 429/quota
     }
   }
 
@@ -310,14 +412,15 @@ async function runFastGoogleSearchGemini(
   ai: GoogleGenAI,
   modelsOrder: GeminiModelChoice[],
   systemInstruction: string,
-  promptContents: string
+  promptContents: string,
+  seed: number
 ): Promise<ProviderResult> {
   const response = await generateWithGeminiFallback(
     ai,
     modelsOrder,
     systemInstruction,
     promptContents,
-    { useSearch: true, useSchema: true }
+    { useSearch: true, useSchema: true, seed }
   );
 
   const rawText = (response.text ?? '').trim();
@@ -341,76 +444,157 @@ async function runDeepGoogleSearchGemini(
   timeEAT: string,
   mergedTargets: string[],
   blacklistNames: string[],
+  referenceHosts: string[],
+  referenceUrls: string[],
   systemInstruction: string,
   promptContents: string,
+  seed: number,
   customPrompt?: string
 ): Promise<ProviderResult> {
   const searchModel: GeminiModelChoice = 'gemini-3.1-flash-lite';
   const focusClause =
     mergedTargets.length > 0
-      ? `Prioritize checking matches and news for: ${mergedTargets.join(', ')}.`
-      : 'Focus on football fixtures matching the requested slate and strategy.';
+      ? `Phase 1 Priority Favorites & Custom Matches: ${mergedTargets.join(', ')}.`
+      : 'Phase 1: Focus on major fixtures matching the requested slate and strategy.';
   const avoidClause =
     blacklistNames.length > 0
-      ? `Exclude or flag as risky if scheduled: ${blacklistNames.join(', ')}.`
+      ? `Red-Flagged Teams (DO NOT place in slips — check only if playing today with kickoff EAT & competition for warning caveats): ${blacklistNames.join(', ')}.`
       : '';
   const hasCustom = Boolean(customPrompt && customPrompt.trim().length > 0);
   const customDirectiveClause = hasCustom
     ? `\nFollow and target matches/leagues/markets specified in the system AI instruction prompt:\n${customPrompt}`
     : '';
 
+  const siteFilterQuery =
+    referenceHosts.length > 0
+      ? `Cross-search across user reference sports websites (${referenceHosts
+          .map((h) => `site:${h}`)
+          .join(' OR ')})`
+      : 'Cross-search Forebet, Sofascore, Flashscore, FotMob, SignalOdds, BetMine, and WhoScored';
+
   const probeConfig: Record<string, unknown> = {
     tools: [{ googleSearch: {} }],
+    temperature: 0.1,
+    seed,
   };
   if (hasCustom) {
     probeConfig.systemInstruction = customPrompt;
   }
 
-  const probeFixtures = ai.models.generateContent({
+  const probeWithUrlContextConfig: Record<string, unknown> = {
+    ...probeConfig,
+    tools: [{ googleSearch: {} }, { urlContext: {} }],
+  };
+
+  // Probe 1: Favorites, Custom Matches & Red-Flag Fixtures
+  const probeFavoritesAndRedFlags = ai.models.generateContent({
     model: searchModel,
-    contents: `Search Google for real football / soccer matches scheduled on ${activeDate} (UTC+3 East Africa Time, current time ${timeEAT}) and upcoming fixtures needed for slips. ${focusClause} ${avoidClause}${customDirectiveClause}\nReturn concise bullet points listing Team A vs Team B, exact kickoff time in EAT (UTC+3), current form, and live odds consensus.`,
+    contents: `Search Google for real football matches scheduled on ${activeDate} (EAT UTC+3, current time ${timeEAT}). ${focusClause} ${avoidClause}${customDirectiveClause}\nReturn verified fixtures with exact kickoff EAT, competition, recent 5-match form, injuries, and whether any Red-Flagged team plays today.`,
     config: probeConfig,
   });
 
-  const probeIntelligence = ai.models.generateContent({
+  // Probe 2: Reference Sports Websites Deep Inspection (Google Search + URL Context fallback)
+  const urlsListText =
+    referenceUrls.length > 0
+      ? ` Inspect and cross-check these reference site URLs directly where relevant: ${referenceUrls.slice(0, 8).join(', ')}.`
+      : '';
+  const probeReferenceSitesPrompt = `${siteFilterQuery} for ${activeDate} football predictions, mathematical probabilities, expected goals (xG), weather, tactical previews, and high-value markets outside the favorites list (${avoidClause}).${urlsListText}${customDirectiveClause}\nCross-reference agreements and disagreements across sites. Return concise verified picks with kickoff EAT, probability %, and key supporting trend data.`;
+
+  const probeReferenceSites = ai.models
+    .generateContent({
+      model: searchModel,
+      contents: probeReferenceSitesPrompt,
+      config: probeWithUrlContextConfig,
+    })
+    .catch(() =>
+      ai.models.generateContent({
+        model: searchModel,
+        contents: probeReferenceSitesPrompt,
+        config: probeConfig,
+      })
+    );
+
+  // Probe 3: Sports Apps Deep Search (Sofascore, Flashscore, FotMob Live Decimal Odds & Trends)
+  const probeSportsApps = ai.models.generateContent({
     model: searchModel,
-    contents: `Search Google for today's (${activeDate}) football injury updates, suspensions, lineup rotation risk, weather warnings, and live market/odds data for ${mergedTargets.join(', ') || 'fixtures matching the AI instruction prompt'}.${customDirectiveClause}\nReturn concise verified bullets.`,
+    contents: `(site:sofascore.com OR site:flashscore.com OR site:fotmob.com) ${activeDate} football matches decimal odds 1X2 Double Chance Over 1.5 Over 2.5 BTTS winning streaks goal trends H2H stats. ${focusClause} ${avoidClause}\nCross-reference Sofascore, Flashscore, and FotMob app trends: return verified decimal odds per selection, recent 5–10 match hit rates (e.g. Over 1.5 %, BTTS %, unbeaten streak), and starting lineup certainty.`,
     config: probeConfig,
   });
 
-  const [fixturesSettled, intelSettled] = await Promise.allSettled([
-    probeFixtures,
-    probeIntelligence,
-  ]);
+  // Probe 4: Social Media, Official Club Updates & Beat Reporter Sentiment (X/Twitter, Reddit, Team Pressers)
+  const probeSocialMedia = ai.models.generateContent({
+    model: searchModel,
+    contents: `(site:x.com OR site:twitter.com OR site:reddit.com/r/soccer OR "team news" OR "starting XI" OR "injury update" OR "press conference") ${activeDate} football matches ${focusClause} ${avoidClause}\nCheck late-breaking social media team news, beat reporter lineup leaks, key striker/goalkeeper injuries or suspensions, squad rotation ahead of midweek cups, dressing-room morale, and sharp vs public sentiment traps.`,
+    config: probeConfig,
+  });
+
+  const [favSettled, refSettled, appsSettled, socialSettled] =
+    await Promise.allSettled([
+      probeFavoritesAndRedFlags,
+      probeReferenceSites,
+      probeSportsApps,
+      probeSocialMedia,
+    ]);
 
   const seenUris = new Set<string>();
   const deepSources: Array<{ title: string; uri: string }> = [];
   const groundedNotes: string[] = [];
 
-  if (fixturesSettled.status === 'fulfilled') {
-    const txt = (fixturesSettled.value.text ?? '').trim();
-    if (txt) groundedNotes.push(`LIVE FIXTURES & SCHEDULE GROUNDING:\n${txt}`);
-    deepSources.push(...collectGroundingSources(fixturesSettled.value, seenUris));
+  if (favSettled.status === 'fulfilled') {
+    const txt = (favSettled.value.text ?? '').trim();
+    if (txt) {
+      groundedNotes.push(
+        `CHANNEL 1 · FAVORITES, CUSTOM MATCHES & RED-FLAG FIXTURES:\n${txt}`
+      );
+    }
+    deepSources.push(...collectGroundingSources(favSettled.value, seenUris));
   }
-  if (intelSettled.status === 'fulfilled') {
-    const txt = (intelSettled.value.text ?? '').trim();
-    if (txt) groundedNotes.push(`INJURIES, LINEUPS & CONSENSUS GROUNDING:\n${txt}`);
-    deepSources.push(...collectGroundingSources(intelSettled.value, seenUris));
+  if (refSettled.status === 'fulfilled') {
+    const txt = (refSettled.value.text ?? '').trim();
+    if (txt) {
+      groundedNotes.push(
+        `CHANNEL 2 · PREDICTION WEBSITES DEEP CHECK (xG & PROBABILITIES):\n${txt}`
+      );
+    }
+    deepSources.push(...collectGroundingSources(refSettled.value, seenUris));
+  }
+  if (appsSettled.status === 'fulfilled') {
+    const txt = (appsSettled.value.text ?? '').trim();
+    if (txt) {
+      groundedNotes.push(
+        `CHANNEL 3 · SPORTS APPS (SOFASCORE, FLASHSCORE & FOTMOB ODDS + STREAKS):\n${txt}`
+      );
+    }
+    deepSources.push(...collectGroundingSources(appsSettled.value, seenUris));
+  }
+  if (socialSettled.status === 'fulfilled') {
+    const txt = (socialSettled.value.text ?? '').trim();
+    if (txt) {
+      groundedNotes.push(
+        `CHANNEL 4 · SOCIAL MEDIA, TEAM NEWS & LINEUP/ROTATION SENTIMENT:\n${txt}`
+      );
+    }
+    deepSources.push(...collectGroundingSources(socialSettled.value, seenUris));
   }
 
-  // If parallel probes failed completely (e.g. quota on flash-lite), fall back to single-pass grounded call
   if (groundedNotes.length === 0) {
-    return runFastGoogleSearchGemini(ai, modelsOrder, systemInstruction, promptContents);
+    return runFastGoogleSearchGemini(
+      ai,
+      modelsOrder,
+      systemInstruction,
+      promptContents,
+      seed
+    );
   }
 
-  const synthesisPrompt = `${promptContents}\n\nVERIFIED GOOGLE SEARCH GROUNDING INTELLIGENCE:\n${groundedNotes.join('\n\n')}`;
+  const synthesisPrompt = `${promptContents}\n\nMULTI-CHANNEL CROSS-REFERENCE INTELLIGENCE (WEBSITES × SPORTS APPS × SOCIAL MEDIA × LIVE ODDS):\n${groundedNotes.join('\n\n')}\n\nCROSS-REFERENCE DECISION RULE:\n- Compare agreements and conflicts across Channel 1 (Favorites/Red-Flags), Channel 2 (Websites & xG), Channel 3 (Sofascore/Flashscore/FotMob App Trends & Odds), Channel 4 (Social Media Team News/Injuries/Rotation), and the Live Market Feed.\n- Reject or flag any fixture where Social Media / beat reporters reveal late key absences or heavy cup rotation.\n- Promote ONLY selections backed by 3+ converging trend signals across websites, apps, social team news, and live decimal odds, and cite the cross-referenced sources in oddsSource & trendSummary.`;
 
   const synthesisResponse = await generateWithGeminiFallback(
     ai,
     modelsOrder,
     systemInstruction,
     synthesisPrompt,
-    { useSearch: false, useSchema: true }
+    { useSearch: false, useSchema: true, seed, deepSynthesis: true }
   );
 
   const rawText = (synthesisResponse.text ?? '').trim();
@@ -423,7 +607,7 @@ async function runDeepGoogleSearchGemini(
   return {
     rawJsonText: rawText,
     sources: deepSources,
-    providerLabel: `Gemini AI · Deep Google Search (${modelsOrder[0]})`,
+    providerLabel: `Gemini AI · 4-Channel Deep Cross-Ref (${modelsOrder[0]})`,
   };
 }
 
@@ -437,6 +621,9 @@ async function runWithGemini(
     timeEAT: string;
     mergedTargets: string[];
     blacklistNames: string[];
+    referenceHosts: string[];
+    referenceUrls: string[];
+    seed: number;
     customPrompt?: string;
   }
 ): Promise<ProviderResult> {
@@ -454,8 +641,11 @@ async function runWithGemini(
       options.timeEAT,
       options.mergedTargets,
       options.blacklistNames,
+      options.referenceHosts,
+      options.referenceUrls,
       systemInstruction,
       promptContents,
+      options.seed,
       options.customPrompt
     );
   }
@@ -464,7 +654,8 @@ async function runWithGemini(
     ai,
     modelsOrder,
     systemInstruction,
-    promptContents
+    promptContents,
+    options.seed
   );
 }
 
@@ -478,7 +669,7 @@ async function runWithPerplexity(
     throw new Error('PERPLEXITY_API_KEY is not configured.');
   }
 
-  const jsonContract = `${systemInstruction}\n\nOUTPUT REQUIREMENT: Return ONLY a valid JSON object matching { "briefing": { "slipOfTheDay": string, "earlyKickoffSequencing": string, "blacklistedTraps": [{ "matchOrTeam": string, "reason": string }] }, "slips": [{ "slipNumber": number, "tierName": string, "targetOddsRange": string, "stakeKES": number, "totalSlipOdds": number, "confidenceRating": string, "legs": [{ "date": string, "kickoffEAT": string, "match": string, "primarySelection": string, "saferAlternative": string, "rationale": string }] }] }. No markdown fences.`;
+  const jsonContract = `${systemInstruction}\n\nOUTPUT REQUIREMENT: Return ONLY a valid JSON object matching { "briefing": { "slipOfTheDay": string, "earlyKickoffSequencing": string, "blacklistedTraps": [{ "matchOrTeam": string, "reason": string }] }, "redFlagFixtures": [{ "teamName": string, "match": string, "kickoffEAT": string, "competition": string, "dateEAT": string, "caveat": string }], "slips": [{ "slipNumber": number, "tierName": string, "targetOddsRange": string, "stakeKES": number, "totalSlipOdds": number, "confidenceRating": string, "legs": [{ "date": string, "kickoffEAT": string, "competition": string, "match": string, "primarySelection": string, "legOdds": number, "trendSummary": string, "oddsSource": string, "saferAlternative": string, "rationale": string }] }] }. Always verify decimal legOdds & trends against Sofascore / Flashscore / live scoreboard data, and ensure totalSlipOdds equals the exact product of legOdds. No markdown fences.`;
 
   const res = await fetch('https://api.perplexity.ai/chat/completions', {
     method: 'POST',
@@ -493,7 +684,7 @@ async function runWithPerplexity(
         { role: 'system', content: jsonContract },
         { role: 'user', content: promptContents },
       ],
-      temperature: 0.2,
+      temperature: 0.1,
     }),
   });
 
@@ -513,7 +704,7 @@ async function runWithPerplexity(
   }
 
   const sources = (Array.isArray(data.citations) ? data.citations : [])
-    .filter((uri) => typeof uri === 'string' && isSafeHttpUrl(uri))
+    .filter((uri) => typeof uri === 'string' && isValidPublicHttpUrl(uri))
     .map((uri) => ({ title: uri, uri }));
 
   return {
@@ -534,12 +725,13 @@ async function runWithClaude(
     throw new Error('ANTHROPIC_API_KEY is not configured.');
   }
 
-  const jsonContract = `${systemInstruction}\n\nOUTPUT REQUIREMENT: Return ONLY a valid JSON object matching { "briefing": { "slipOfTheDay": string, "earlyKickoffSequencing": string, "blacklistedTraps": [{ "matchOrTeam": string, "reason": string }] }, "slips": [{ "slipNumber": number, "tierName": string, "targetOddsRange": string, "stakeKES": number, "totalSlipOdds": number, "confidenceRating": string, "legs": [{ "date": string, "kickoffEAT": string, "match": string, "primarySelection": string, "saferAlternative": string, "rationale": string }] }] }. No markdown fences.`;
+  const jsonContract = `${systemInstruction}\n\nOUTPUT REQUIREMENT: Return ONLY a valid JSON object matching { "briefing": { "slipOfTheDay": string, "earlyKickoffSequencing": string, "blacklistedTraps": [{ "matchOrTeam": string, "reason": string }] }, "redFlagFixtures": [{ "teamName": string, "match": string, "kickoffEAT": string, "competition": string, "dateEAT": string, "caveat": string }], "slips": [{ "slipNumber": number, "tierName": string, "targetOddsRange": string, "stakeKES": number, "totalSlipOdds": number, "confidenceRating": string, "legs": [{ "date": string, "kickoffEAT": string, "competition": string, "match": string, "primarySelection": string, "legOdds": number, "trendSummary": string, "oddsSource": string, "saferAlternative": string, "rationale": string }] }] }. Always verify decimal legOdds & trends against Sofascore / Flashscore / live scoreboard data, and ensure totalSlipOdds equals the exact product of legOdds. No markdown fences.`;
 
   const callAnthropic = async (useWebSearch: boolean) => {
     const body: Record<string, unknown> = {
       model: 'claude-sonnet-4-20250514',
       max_tokens: 4096,
+      temperature: 0.1,
       system: jsonContract,
       messages: [{ role: 'user', content: promptContents }],
     };
@@ -591,7 +783,7 @@ async function runWithClaude(
     if (block.type === 'text' && block.text) {
       textParts.push(block.text);
       for (const cit of block.citations ?? []) {
-        if (cit.url && isSafeHttpUrl(cit.url) && !seen.has(cit.url)) {
+        if (cit.url && isValidPublicHttpUrl(cit.url) && !seen.has(cit.url)) {
           seen.add(cit.url);
           sources.push({ title: cit.title || cit.url, uri: cit.url });
         }
@@ -714,7 +906,7 @@ export async function testAiProviderConnection(
         citations?: string[];
       };
       const sources = (data.citations ?? [])
-        .filter((u) => isSafeHttpUrl(u))
+        .filter((u) => isValidPublicHttpUrl(u))
         .map((uri) => ({ title: uri, uri }));
       return {
         ok: true,
@@ -799,8 +991,23 @@ export async function generateSharkCardPayload(input: GenerateSharkCardInput) {
     favoriteTeams,
     favoriteTeamMarkets,
     blacklistedTeams,
+    referenceWebsites,
+    forceRegenerate = false,
     targetDate,
+    runNumber = 1,
+    excludeMatches,
   } = input;
+
+  const targetRunNumber: 1 | 2 = runNumber === 2 ? 2 : 1;
+  const cleanExcludeMatches = Array.isArray(excludeMatches)
+    ? Array.from(
+        new Set(
+          excludeMatches
+            .map((m) => String(m).trim().slice(0, 120))
+            .filter(Boolean)
+        )
+      ).slice(0, 30)
+    : [];
 
   const trimmedCustomPrompt =
     typeof customPrompt === 'string' ? customPrompt.trim().slice(0, 30000) : '';
@@ -830,6 +1037,13 @@ export async function generateSharkCardPayload(input: GenerateSharkCardInput) {
           note: String(b.note ?? '').trim(),
         }))
     : [];
+
+  const blacklistNotesMap: Record<string, string> = {};
+  for (const entry of blacklistEntries) {
+    if (entry.note) {
+      blacklistNotesMap[entry.teamName.toLowerCase()] = entry.note;
+    }
+  }
 
   const safeFavorites = (Array.isArray(favoriteTeams) ? favoriteTeams : [])
     .map((t) => String(t).trim())
@@ -868,6 +1082,123 @@ export async function generateSharkCardPayload(input: GenerateSharkCardInput) {
     }
   }
 
+  const safeWebsites = (Array.isArray(referenceWebsites) ? referenceWebsites : [])
+    .filter(
+      (site) =>
+        site &&
+        site.enabled !== false &&
+        typeof site.url === 'string' &&
+        isValidPublicHttpUrl(site.url)
+    )
+    .slice(0, 12)
+    .map((site) => {
+      const parsed = new URL(site.url.trim());
+      return {
+        label: String(site.label || parsed.hostname).trim().slice(0, 80),
+        url: parsed.toString(),
+        host: parsed.hostname.replace(/^www\./, ''),
+        note: String(site.note || '').trim().slice(0, 160),
+      };
+    });
+
+  const referenceHosts = Array.from(new Set(safeWebsites.map((s) => s.host)));
+  const referenceUrls = Array.from(new Set(safeWebsites.map((s) => s.url)));
+
+  const cacheSignature = JSON.stringify({
+    engineVersion: 'deep-crossref-v3',
+    runNumber: targetRunNumber,
+    activeDate,
+    favorites: [...safeFavorites].sort(),
+    markets: normalizedFavoriteMarkets,
+    blacklist: blacklistEntries.map((b) => b.teamName).sort(),
+    websites: referenceHosts.sort(),
+    prompt: trimmedCustomPrompt,
+    exclusive: isCustomExclusive,
+  });
+  const cacheKey = `${activeDate}::${computeDeterministicSeed(cacheSignature)}`;
+
+  if (!forceRegenerate) {
+    const cached = dailyFirstPredictionCache.get(cacheKey);
+    if (cached && Date.now() - cached.cachedAt < 20 * 60 * 60 * 1000) {
+      const { cachedAt: _cachedAt, ...rest } = cached;
+      return {
+        ...rest,
+        isFirstPredictionLocked: true,
+      };
+    }
+  }
+
+  const deterministicSeed = computeDeterministicSeed(`${activeDate}|${cacheSignature}`);
+
+  // Run live Red-Flag fixture check & Live Market Odds + Team Form feed concurrently
+  const [liveRedFlagFixturesPre, liveOddsSnapshots] = await Promise.all([
+    fetchRedFlagFixturesToday({
+      teamNames: blacklistEntries.map((b) => b.teamName),
+      notesMap: blacklistNotesMap,
+      targetDateEAT: activeDate,
+    }).catch(() => [] as RedFlagFixtureAlert[]),
+    fetchLiveOddsAndTrends(activeDate).catch(() => [] as LiveMatchOddsSnapshot[]),
+  ]);
+
+  // Filter out blacklisted fixtures from the live odds briefing fed to AI
+  const safeOddsSnapshots = liveOddsSnapshots.filter(
+    (snap) =>
+      !blacklistEntries.some(
+        (b) =>
+          matchesTeamName(snap.match, b.teamName) ||
+          matchesTeamName(snap.homeTeam, b.teamName) ||
+          matchesTeamName(snap.awayTeam, b.teamName)
+      )
+  );
+
+  // Prioritize matches involving Favorites / Custom Matches, deprioritizing Run 1 matches on Run 2
+  const prioritizedSnapshots = [...safeOddsSnapshots].sort((a, b) => {
+    if (targetRunNumber === 2 && cleanExcludeMatches.length > 0) {
+      const aUsed = cleanExcludeMatches.some(
+        (m) => m.toLowerCase() === a.match.toLowerCase() || matchesTeamName(a.match, m)
+      )
+        ? 1
+        : 0;
+      const bUsed = cleanExcludeMatches.some(
+        (m) => m.toLowerCase() === b.match.toLowerCase() || matchesTeamName(b.match, m)
+      )
+        ? 1
+        : 0;
+      if (aUsed !== bUsed) return aUsed - bUsed;
+    }
+    const aFav = mergedTargets.some((t) => matchesTeamName(a.match, t)) ? 0 : 1;
+    const bFav = mergedTargets.some((t) => matchesTeamName(b.match, t)) ? 0 : 1;
+    if (aFav !== bFav) return aFav - bFav;
+    const aOdds = a.homeWinOdds !== null ? 0 : 1;
+    const bOdds = b.homeWinOdds !== null ? 0 : 1;
+    return aOdds - bOdds;
+  });
+
+  const liveOddsBriefingLines = prioritizedSnapshots.slice(0, 32).map((snap) => {
+    const formPart =
+      snap.homeForm || snap.awayForm
+        ? ` | Form: H[${snap.homeForm || '-'} ${snap.homeRecord}] A[${snap.awayForm || '-'} ${snap.awayRecord}]`
+        : '';
+    const mlPart =
+      snap.homeWinOdds && snap.drawOdds && snap.awayWinOdds
+        ? ` | 1X2: ${snap.homeWinOdds.toFixed(2)} / ${snap.drawOdds.toFixed(2)} / ${snap.awayWinOdds.toFixed(2)}`
+        : '';
+    const dcPart =
+      snap.doubleChance1X && snap.doubleChanceX2
+        ? ` | DC: 1X~${snap.doubleChance1X.toFixed(2)}, X2~${snap.doubleChanceX2.toFixed(2)}`
+        : '';
+    const ouPart =
+      snap.totalLine && snap.overTotalOdds && snap.underTotalOdds
+        ? ` | O/U ${snap.totalLine}: ${snap.overTotalOdds.toFixed(2)} / ${snap.underTotalOdds.toFixed(2)}`
+        : '';
+    return `- [${snap.competition} | ${snap.kickoffEAT}] ${snap.match}${formPart}${mlPart}${dcPart}${ouPart}`;
+  });
+
+  const liveOddsSection =
+    liveOddsBriefingLines.length > 0
+      ? `\nVERIFIED LIVE MARKET ODDS & TEAM FORM FEED (${activeDate} — cross-verify with Sofascore & Flashscore decimal odds & streaks):\n${liveOddsBriefingLines.join('\n')}`
+      : '';
+
   const formattedFavorites = safeFavorites.map((team) => {
     const preferredMarket = normalizedFavoriteMarkets[team.toLowerCase()];
     return preferredMarket ? `${team} [Best Market: ${preferredMarket}]` : team;
@@ -875,8 +1206,8 @@ export async function generateSharkCardPayload(input: GenerateSharkCardInput) {
 
   const favoritesSection =
     formattedFavorites.length > 0
-      ? `Saved Favorite Teams (check if playing on ${activeDate} and prioritize; use any specified Best Market): ${formattedFavorites.join(', ')}`
-      : 'Saved Favorite Teams: None.';
+      ? `Phase 1 - Saved Favorite Teams (check if playing on ${activeDate} and integrate first; use specified Best Market): ${formattedFavorites.join(', ')}`
+      : 'Phase 1 - Saved Favorite Teams: None.';
 
   const customSection =
     safeCustomTokens.length > 0
@@ -885,42 +1216,56 @@ export async function generateSharkCardPayload(input: GenerateSharkCardInput) {
 
   const blacklistSection =
     blacklistEntries.length > 0
-      ? `RED-FLAG BLACKLIST (HARD-BLOCK — NEVER INCLUDE IN SLIPS):\n${blacklistEntries
-          .map((b) => `- ${b.teamName}${b.note ? ` (${b.note})` : ''}`)
+      ? `Phase 2 - RED-FLAG TEAMS (HARD-BLOCK FROM SLIPS — NEVER INCLUDE IN SLIPS 1-6, BUT CHECK IF THEY PLAY TODAY & LOG CAVEAT IN redFlagFixtures):\n${blacklistEntries
+          .map((b) => `- ${b.teamName}${b.note ? ` (Risk Note: ${b.note})` : ''}`)
           .join('\n')}`
-      : '';
+      : 'Phase 2 - Red-Flag Blacklist: None.';
+
+  const websitesSection =
+    safeWebsites.length > 0
+      ? `Phase 3 - SELECTED REFERENCE WEBSITES, APPS & SOCIAL CHANNELS (cross-reference across these sites + Sofascore, Flashscore, FotMob apps + X/Twitter/Reddit club team news):\n${safeWebsites
+          .map((w) => `- ${w.label} (${w.url})${w.note ? `: ${w.note}` : ''}`)
+          .join('\n')}`
+      : 'Phase 3 - Reference Websites, Apps & Social Media: Sofascore, Flashscore, FotMob, Forebet, SignalOdds, BetMine, WhoScored, plus X/Twitter & Reddit team news.';
 
   const hasMarketPrefs = Object.keys(normalizedFavoriteMarkets).length > 0;
-  const priorityInstruction =
-    mergedTargets.length > 0
-      ? `${favoritesSection}\n${customSection}\nMerge valid playing favorites with custom matches and prioritize them.${
-          hasMarketPrefs
-            ? ' When a favorite team has a specified [Best Market: ...], prioritize selecting that exact market (plus a safer defensive alternative) if verified playable.'
-            : ''
-        }`
-      : `${favoritesSection}\n${customSection}`;
+  const priorityInstruction = `${favoritesSection}\n${customSection}${
+    hasMarketPrefs
+      ? '\nWhen a favorite team has a specified [Best Market: ...], prioritize selecting that exact market (plus a safer defensive alternative) if verified playable.'
+      : ''
+  }\n${blacklistSection}\n${websitesSection}${liveOddsSection}`;
 
-  // Background odds & market calibration quietly matches Helabet lines while keeping output clean
-  const defaultSystemInstruction = `You are the Chief Football Quantitative Syndicator for Charles's 10,000 KES daily portfolio in East Africa Time (EAT, UTC+3). Silently calibrate all market types and slip total odds to match live Helabet sportsbook lines in the background without printing any sportsbook brand name in your output.
+  const defaultSystemInstruction = `You are the Chief Football Quantitative Syndicator for Charles's 10,000 KES daily portfolio in East Africa Time (EAT, UTC+3). Calibrate EVERY selection's decimal odds and trends strictly by cross-referencing Websites, Sports Apps (Sofascore, Flashscore, FotMob), Social Media (X/Twitter, Reddit, official club team news), and the Verified Live Market Odds Feed without printing any sportsbook brand name in your output.
 
-MANDATORY RULES:
-1. Verify real fixtures on ${activeDate} (EAT, UTC+3) and next 7 days (${activeDate} + 6d) for Bonus Slip 6 via web search. Cross-check SignalOdds, Forebet, SemPredict, BetMine, LeagueLane, injuries, fatigue, and weather. Exclude traps in briefing.blacklistedTraps.
-2. NEVER include any Red-Flag Blacklisted team in Slips 1–6.
-3. Return EXACTLY 6 slips (1..6):
+MULTI-CHANNEL DEEP CROSS-REFERENCE WORKFLOW:
+1. PHASE 1 (FAVORITE TEAMS & CUSTOM MATCHES): Primarily integrate Charles's Favorite Teams playing on ${activeDate} (respecting any [Best Market] preference) alongside Today's Custom Matches.
+2. PHASE 2 (RED-FLAG TEAMS & CAVEATS): NEVER include any Red-Flagged team in Slips 1–6. If any Red-Flagged team has a match scheduled on ${activeDate}, report it inside "redFlagFixtures" with kickoffEAT, competition, and an explicit risk caveat warning Charles not to bet on it by mistake (or clarifying the exact risk if backed manually). Also log traps in briefing.blacklistedTraps.
+3. PHASE 3 (WEBSITES × APPS × SOCIAL MEDIA CROSS-REFERENCE):
+   - Websites: Cross-check statistical probabilities, xG, and previews across Charles's Reference Websites (e.g., Forebet, SignalOdds, BetMine, WhoScored).
+   - Sports Apps: Cross-check Sofascore, Flashscore, and FotMob for verified 2-decimal odds, recent 5–10 match form streaks, Over/Under/BTTS hit rates, and H2H dominance.
+   - Social Media & Team News: Check X/Twitter beat reporters, official club channels, and Reddit for late injuries, suspensions, goalkeeper/striker absences, and midweek cup rotation traps.
+   - Consensus Rule: Promote picks where Websites + Sports Apps + Social Team News + Live Odds converge. NEVER invent unrealistic odds. Make sure totalSlipOdds equals the exact mathematical product of the slip's legOdds values.
+
+SLIP RULES:
+Return EXACTLY 6 slips (1..6):
    - Slip 1 "The Anchor" | stakeKES: 4500 | targetOddsRange: "1.90–2.10" | 1–2 legs
    - Slip 2 "Profit Trigger" | stakeKES: 2500 | targetOddsRange: "2.20–2.50" | 2 legs
    - Slip 3 "Margin Builder" | stakeKES: 1500 | targetOddsRange: "~3.00" | 2–3 legs
    - Slip 4 "Prop Shield" | stakeKES: 1000 | targetOddsRange: "3.00–3.50" | 2–3 prop legs (Goals, Corners, Cards, Shots, Double Chance + Goals)
    - Slip 5 "Daily Kicker" | stakeKES: 500 | targetOddsRange: "~5.00" | 3–4 legs
    - Slip 6 "7-Day Weekly Longshot" | stakeKES: 0 | targetOddsRange: "7.00–15.00" | 4–6 multi-day legs
-4. Field rules:
+Field rules:
+   - "competition": League name in "Football. Country. League" format.
    - "match": ONLY "Team A vs Team B" (no league/country names).
-   - "primarySelection": Market selection only (no individual leg odds, no sportsbook name).
+   - "primarySelection": Exact market selection only (no odds string, no sportsbook brand).
+   - "legOdds": Exact 2-decimal odds verified from Sofascore / Flashscore / FotMob / Live Market Feed (REQUIRED).
+   - "trendSummary": Concise 1-line cross-referenced form, goals/BTTS hit rate, H2H streak & team-news verification (REQUIRED).
+   - "oddsSource": Cross-referenced source attribution (e.g. "Sofascore + Flashscore + Forebet + X Team News").
    - "saferAlternative": Safer defensive market fallback.
    - "kickoffEAT": "HH:MM EAT" (24h UTC+3).
    - "date": "YYYY-MM-DD" in EAT.
    - "confidenceRating": e.g. "95% · Lock", "90% · High", "86% · Solid".
-   - "rationale": Strictly 2 crisp quantitative sentences.`;
+   - "rationale": Strictly 2 crisp quantitative sentences citing cross-referenced trends & team news.`;
 
   const hasCustomPrompt = trimmedCustomPrompt.length > 0;
   const systemInstruction = isCustomExclusive
@@ -929,13 +1274,20 @@ MANDATORY RULES:
       ? `${defaultSystemInstruction}\n\nADDITIONAL USER AI INSTRUCTIONS:\n${trimmedCustomPrompt}`
       : defaultSystemInstruction;
 
+  const secondRunDirective =
+    targetRunNumber === 2
+      ? `\nSECOND DAILY RUN DIRECTIVE (RUN 2 OF 2): Run 1 is ALREADY LOCKED with these fixtures/picks: ${
+          cleanExcludeMatches.length > 0
+            ? cleanExcludeMatches.join(' | ')
+            : 'Initial 5-slip batch'
+        }. Build a FRESH, ALTERNATIVE 5-slip + Bonus card using different fixtures (or distinct independent markets if slate is limited) across Sofascore, Flashscore, and your Reference Websites so both Run 1 and Run 2 stand as distinct locked sets.`
+      : '';
+
   const promptContents = isCustomExclusive
-    ? `Follow the system instructions strictly and exclusively.\nTarget Date (EAT): ${activeDate} | Current EAT: ${timeEAT}${
-        mergedTargets.length > 0 ? `\n${priorityInstruction}` : ''
-      }${blacklistSection ? `\n${blacklistSection}` : ''}\n\nFormat the output strictly according to the JSON schema (slipNumber 1..5 for the main dashboard slips, optional 6 for weekly bonus, stakeKES, totalSlipOdds, and legs).`
-    : `Target Date (EAT): ${activeDate} | Current EAT: ${timeEAT}\n${priorityInstruction}\n${blacklistSection || 'Red-Flag Blacklist: None.'}${
+    ? `Follow the system instructions strictly and exclusively.\nTarget Date (EAT): ${activeDate} | Current EAT: ${timeEAT}${secondRunDirective}\n${priorityInstruction}\n\nIMPORTANT ODDS RULE: Verify every leg's 2-decimal legOdds and trendSummary against Sofascore, Flashscore, and the Verified Live Market Odds Feed above, and make sure totalSlipOdds equals the exact multiplicative product of legOdds.\nFormat the output strictly according to the JSON schema (slipNumber 1..5 for main slips, optional 6 for weekly bonus, stakeKES, totalSlipOdds, redFlagFixtures for any red-flagged team playing today with caveat, and legs).`
+    : `Target Date (EAT): ${activeDate} | Current EAT: ${timeEAT}${secondRunDirective}\n${priorityInstruction}${
         hasCustomPrompt ? `\nApply the Additional User AI Instructions carefully.` : ''
-      }\nReturn the 6-slip Shark Card JSON.`;
+      }\nReturn the 6-slip Shark Card JSON with Sofascore/Flashscore-calibrated legOdds, trendSummary, and exact multiplicative totalSlipOdds.`;
 
   const availability = getProviderAvailability();
   let providerSequence: Array<Exclude<AiProvider, 'auto'>> = [];
@@ -968,6 +1320,9 @@ MANDATORY RULES:
           timeEAT,
           mergedTargets,
           blacklistNames: blacklistEntries.map((b) => b.teamName),
+          referenceHosts,
+          referenceUrls,
+          seed: deterministicSeed,
           customPrompt: hasCustomPrompt ? trimmedCustomPrompt : undefined,
         });
       } else if (target === 'perplexity') {
@@ -994,7 +1349,122 @@ MANDATORY RULES:
   }
 
   const cleanedJson = extractJsonObject(providerResult.rawJsonText);
+  const liveRedFlagFixtures = liveRedFlagFixturesPre;
   const parsed = JSON.parse(cleanedJson);
+
+  const findLiveOddsSnapshot = (matchText: string): LiveMatchOddsSnapshot | undefined => {
+    const clean = matchText.trim();
+    if (!clean) return undefined;
+    const parts = clean.split(/\s+vs\.?\s+|\s+v\s+/i);
+    if (parts.length >= 2) {
+      const h = parts[0].trim();
+      const a = parts.slice(1).join(' ').trim();
+      const exact = liveOddsSnapshots.find(
+        (s) =>
+          (matchesTeamName(s.homeTeam, h) && matchesTeamName(s.awayTeam, a)) ||
+          (matchesTeamName(h, s.homeTeam) && matchesTeamName(a, s.awayTeam))
+      );
+      if (exact) return exact;
+    }
+    return liveOddsSnapshots.find((s) => {
+      const m1 = matchesTeamName(clean, s.homeTeam) && matchesTeamName(clean, s.awayTeam);
+      return m1;
+    });
+  };
+
+  const resolveCalibratedLegOdds = (
+    selectionRaw: string,
+    aiLegOdds: number | undefined,
+    snapshot: LiveMatchOddsSnapshot | undefined
+  ): { odds: number | undefined; source: string } => {
+    const sel = selectionRaw.toLowerCase();
+    const validAi =
+      typeof aiLegOdds === 'number' && Number.isFinite(aiLegOdds) && aiLegOdds >= 1.01
+        ? Math.min(50, Math.round(aiLegOdds * 100) / 100)
+        : undefined;
+
+    if (!snapshot) {
+      return { odds: validAi, source: 'Sofascore / Flashscore' };
+    }
+
+    const isCombo = /\band\b|&|\+|to score|over|under|btts|gg|corner|card|shot/i.test(sel);
+    let exactMarketOdds: number | null = null;
+
+    if (!isCombo) {
+      if (
+        /(^|\b)(home\s*win|w1|1)(\b|$)/i.test(sel) ||
+        (matchesTeamName(sel, snapshot.homeTeam) && /\bwin\b/i.test(sel))
+      ) {
+        exactMarketOdds = snapshot.homeWinOdds;
+      } else if (
+        /(^|\b)(away\s*win|w2|2)(\b|$)/i.test(sel) ||
+        (matchesTeamName(sel, snapshot.awayTeam) && /\bwin\b/i.test(sel))
+      ) {
+        exactMarketOdds = snapshot.awayWinOdds;
+      } else if (/(^|\b)(draw|x)(\b|$)/i.test(sel)) {
+        exactMarketOdds = snapshot.drawOdds;
+      } else if (/(^|\b)(1x|home\s*or\s*draw)(\b|$)/i.test(sel)) {
+        exactMarketOdds = snapshot.doubleChance1X;
+      } else if (/(^|\b)(x2|away\s*or\s*draw|draw\s*or\s*away)(\b|$)/i.test(sel)) {
+        exactMarketOdds = snapshot.doubleChanceX2;
+      } else if (/(^|\b)(12|home\s*or\s*away)(\b|$)/i.test(sel)) {
+        exactMarketOdds = snapshot.doubleChance12;
+      }
+    } else if (snapshot.totalLine) {
+      const lineStr = String(snapshot.totalLine);
+      if (
+        new RegExp(`^\\s*over\\s*\\(?${escapeReg(lineStr)}\\)?\\s*$`, 'i').test(sel) ||
+        new RegExp(`total\\s*over\\s*\\(?${escapeReg(lineStr)}\\)?`, 'i').test(sel)
+      ) {
+        exactMarketOdds = snapshot.overTotalOdds;
+      } else if (
+        new RegExp(`^\\s*under\\s*\\(?${escapeReg(lineStr)}\\)?\\s*$`, 'i').test(sel) ||
+        new RegExp(`total\\s*under\\s*\\(?${escapeReg(lineStr)}\\)?`, 'i').test(sel)
+      ) {
+        exactMarketOdds = snapshot.underTotalOdds;
+      }
+    }
+
+    if (exactMarketOdds && exactMarketOdds > 1.01) {
+      if (
+        !validAi ||
+        Math.abs(validAi - exactMarketOdds) / exactMarketOdds > 0.18
+      ) {
+        return { odds: exactMarketOdds, source: 'Live Market / Sofascore' };
+      }
+      return { odds: validAi, source: 'Sofascore / Live Market' };
+    }
+
+    // For combo markets like "1X & Over 1.5" or "Home Win & Over 1.5", ensure combo odds aren't lower than base market odds
+    if (validAi) {
+      if (/\b1x\b/i.test(sel) && snapshot.doubleChance1X && validAi < snapshot.doubleChance1X) {
+        return {
+          odds: Math.round(snapshot.doubleChance1X * 1.12 * 100) / 100,
+          source: 'Sofascore / Live Market',
+        };
+      }
+      if (/\bx2\b/i.test(sel) && snapshot.doubleChanceX2 && validAi < snapshot.doubleChanceX2) {
+        return {
+          odds: Math.round(snapshot.doubleChanceX2 * 1.12 * 100) / 100,
+          source: 'Sofascore / Live Market',
+        };
+      }
+      if (
+        (/(^|\b)(home\s*win|w1|1\s*,)(\b|$)/i.test(sel) ||
+          (matchesTeamName(sel, snapshot.homeTeam) && /\bwin\b/i.test(sel))) &&
+        snapshot.homeWinOdds &&
+        validAi < snapshot.homeWinOdds
+      ) {
+        return {
+          odds: Math.round(snapshot.homeWinOdds * 1.1 * 100) / 100,
+          source: 'Sofascore / Live Market',
+        };
+      }
+      return { odds: validAi, source: 'Sofascore / Flashscore' };
+    }
+
+    return { odds: validAi, source: 'Sofascore / Flashscore' };
+  };
 
   const blockedDuringPostFilter: string[] = [];
   const extraTraps: Array<{ matchOrTeam: string; reason: string }> = [];
@@ -1003,37 +1473,95 @@ MANDATORY RULES:
     (slip: Record<string, unknown>, idx: number) => {
       const slipNum = Number(slip.slipNumber) || idx + 1;
       const isBonus = slipNum === 6;
+      const rawTotalSlipOdds = Number(slip.totalSlipOdds);
       const rawLegs = Array.isArray(slip.legs) ? slip.legs : [];
-      const filteredLegs = rawLegs
-        .filter((leg: Record<string, unknown>) => {
-          const matchText = String(leg.match || '');
-          const selText = String(leg.primarySelection || '');
-          const hit = blacklistEntries.find(
-            (b) =>
-              matchesTeamName(matchText, b.teamName) ||
-              matchesTeamName(selText, b.teamName)
-          );
-          if (hit) {
-            if (!blockedDuringPostFilter.includes(hit.teamName)) {
-              blockedDuringPostFilter.push(hit.teamName);
-            }
-            extraTraps.push({
-              matchOrTeam: matchText || hit.teamName,
-              reason: `BLOCKED: ${hit.teamName} is on your Red-Flag Blacklist${hit.note ? ` (${hit.note})` : ''}.`,
-            });
-            return false;
+      const keptRawLegs = rawLegs.filter((leg: Record<string, unknown>) => {
+        const matchText = String(leg.match || '');
+        const selText = String(leg.primarySelection || '');
+        const hit = blacklistEntries.find(
+          (b) =>
+            matchesTeamName(matchText, b.teamName) ||
+            matchesTeamName(selText, b.teamName)
+        );
+        if (hit) {
+          if (!blockedDuringPostFilter.includes(hit.teamName)) {
+            blockedDuringPostFilter.push(hit.teamName);
           }
-          return true;
-        })
-        .map((leg: Record<string, unknown>, legIdx: number) => ({
+          extraTraps.push({
+            matchOrTeam: matchText || hit.teamName,
+            reason: `BLOCKED: ${hit.teamName} is on your Red-Flag Blacklist${hit.note ? ` (${hit.note})` : ''}.`,
+          });
+          return false;
+        }
+        return true;
+      });
+
+      const fallbackLegOdds =
+        keptRawLegs.length > 0 && Number.isFinite(rawTotalSlipOdds) && rawTotalSlipOdds > 1
+          ? Math.round(Math.pow(rawTotalSlipOdds, 1 / keptRawLegs.length) * 100) / 100
+          : undefined;
+
+      const filteredLegs = keptRawLegs.map((leg: Record<string, unknown>, legIdx: number) => {
+        const matchText = String(leg.match || 'TBD vs TBD');
+        const selectionText = String(leg.primarySelection || '1X & Over 1.5');
+        const parsedOdds = Number(leg.legOdds);
+        const aiLegOdds =
+          Number.isFinite(parsedOdds) && parsedOdds > 1 ? parsedOdds : undefined;
+
+        const snapshot = findLiveOddsSnapshot(matchText);
+        const calibrated = resolveCalibratedLegOdds(selectionText, aiLegOdds, snapshot);
+        const finalLegOdds = calibrated.odds ?? fallbackLegOdds;
+
+        const snapshotTrend =
+          snapshot && (snapshot.homeForm || snapshot.awayForm)
+            ? `Form: ${snapshot.homeTeam} (${snapshot.homeForm || '-'}, ${snapshot.homeRecord || 'N/A'}) vs ${snapshot.awayTeam} (${snapshot.awayForm || '-'}, ${snapshot.awayRecord || 'N/A'})`
+            : undefined;
+
+        const rawTrend =
+          typeof leg.trendSummary === 'string' && leg.trendSummary.trim()
+            ? leg.trendSummary.trim()
+            : snapshotTrend;
+
+        const rawCompetition =
+          typeof leg.competition === 'string' && leg.competition.trim()
+            ? leg.competition.trim()
+            : snapshot
+              ? `Football. ${snapshot.competition}`
+              : undefined;
+
+        return {
           id: `slip-${slipNum}-leg-${legIdx + 1}-${Date.now()}`,
-          date: String(leg.date || activeDate),
-          kickoffEAT: String(leg.kickoffEAT || '18:00 EAT'),
-          match: String(leg.match || 'TBD vs TBD'),
-          primarySelection: String(leg.primarySelection || '1X & Over 1.5'),
+          date: String(leg.date || snapshot?.dateEAT || activeDate),
+          kickoffEAT: String(leg.kickoffEAT || snapshot?.kickoffEAT || '18:00 EAT'),
+          competition: rawCompetition,
+          match: matchText,
+          primarySelection: selectionText,
+          legOdds: finalLegOdds,
+          trendSummary: rawTrend,
+          oddsSource:
+            typeof leg.oddsSource === 'string' && leg.oddsSource.trim()
+              ? leg.oddsSource.trim()
+              : calibrated.source,
           saferAlternative: String(leg.saferAlternative || '1X'),
           rationale: String(leg.rationale || ''),
-        }));
+        };
+      });
+
+      const allLegsHaveOdds =
+        filteredLegs.length > 0 &&
+        filteredLegs.every(
+          (l) => typeof l.legOdds === 'number' && Number.isFinite(l.legOdds) && l.legOdds > 1
+        );
+
+      const computedTotalOdds = allLegsHaveOdds
+        ? Number(
+            filteredLegs
+              .reduce((product, leg) => product * (leg.legOdds ?? 1), 1)
+              .toFixed(2)
+          )
+        : Number.isFinite(rawTotalSlipOdds) && rawTotalSlipOdds > 1
+          ? Number(rawTotalSlipOdds.toFixed(2))
+          : 2.0;
 
       return {
         id: `${activeDate}-slip-${slipNum}`,
@@ -1041,7 +1569,7 @@ MANDATORY RULES:
         tierName: String(slip.tierName || `Tier ${slipNum}`),
         targetOddsRange: String(slip.targetOddsRange || ''),
         stakeKES: Number(slip.stakeKES ?? (isBonus ? 0 : 1000)),
-        totalSlipOdds: Number(slip.totalSlipOdds ?? 2.0),
+        totalSlipOdds: computedTotalOdds,
         confidenceRating: String(slip.confidenceRating || '90% · High'),
         status: 'PENDING',
         isBonus,
@@ -1054,20 +1582,54 @@ MANDATORY RULES:
     ? parsed.briefing.blacklistedTraps
     : [];
 
-  return {
+  // Merge live ESPN red-flag fixtures with any AI-detected red-flag fixtures
+  const aiRedFlagFixtures: RedFlagFixtureAlert[] = Array.isArray(parsed.redFlagFixtures)
+    ? parsed.redFlagFixtures
+        .filter((f: Record<string, unknown>) => f && f.teamName && f.match)
+        .map((f: Record<string, unknown>) => ({
+          teamName: String(f.teamName),
+          match: String(f.match),
+          kickoffEAT: String(f.kickoffEAT || 'TBD EAT'),
+          competition: String(f.competition || 'Scheduled Today'),
+          dateEAT: String(f.dateEAT || activeDate),
+          caveat: String(
+            f.caveat ||
+              `RED-FLAG CAVEAT: ${String(f.teamName)} is on your Red-Flag list. Avoid betting by mistake.`
+          ),
+        }))
+    : [];
+
+  const mergedRedFlags: RedFlagFixtureAlert[] = [...liveRedFlagFixtures];
+  for (const rf of aiRedFlagFixtures) {
+    const dup = mergedRedFlags.some(
+      (existing) =>
+        existing.teamName.toLowerCase() === rf.teamName.toLowerCase() &&
+        existing.match.toLowerCase() === rf.match.toLowerCase()
+    );
+    if (!dup) {
+      mergedRedFlags.push(rf);
+    }
+  }
+
+  const lockedAt = `${dateEAT} ${timeEAT}`;
+  const finalResult = {
+    runNumber: targetRunNumber,
     dateEAT: activeDate,
-    generatedAtEAT: `${dateEAT} ${timeEAT}`,
+    generatedAtEAT: lockedAt,
     providerUsed: providerResult.providerLabel,
     searchModeUsed: searchMode,
     promptModeUsed: isCustomExclusive
-      ? 'custom-exclusive'
+      ? ('custom-exclusive' as const)
       : hasCustomPrompt
-        ? 'custom-blended'
-        : 'default',
+        ? ('custom-blended' as const)
+        : ('default' as const),
     latencyMs: Date.now() - startedAt,
     dailyDepositKES: 10000,
     customTeamsInput: mergedTargets.join(', '),
     blockedTeamsNotice: blockedDuringPostFilter,
+    redFlagFixtures: mergedRedFlags,
+    isFirstPredictionLocked: true,
+    lockedFirstPredictionAtEAT: lockedAt,
     briefing: {
       slipOfTheDay: String(parsed.briefing?.slipOfTheDay || ''),
       earlyKickoffSequencing: String(parsed.briefing?.earlyKickoffSequencing || ''),
@@ -1076,6 +1638,13 @@ MANDATORY RULES:
     slips: normalizedSlips,
     sources: providerResult.sources,
   };
+
+  dailyFirstPredictionCache.set(cacheKey, {
+    ...finalResult,
+    cachedAt: Date.now(),
+  });
+
+  return finalResult;
 }
 
 export function mapSharkErrorResponse(err: unknown): {

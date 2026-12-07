@@ -42,7 +42,7 @@ export function PWAInstallButton() {
                 id="pwa-install-title"
                 className="font-display text-lg font-bold text-slate-900"
               >
-                Install Shark Syndicator Locally
+                Install Shark&apos;s Daily Slips Locally
               </h3>
               <button
                 type="button"
